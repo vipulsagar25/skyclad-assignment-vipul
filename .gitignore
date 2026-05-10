@@ -1,0 +1,9 @@
+venv311/
+.env
+__pycache__/
+local_qdrant/
+data/pdfs/
+logs/
+*.pyc
+.vscode/
+.DS_Store

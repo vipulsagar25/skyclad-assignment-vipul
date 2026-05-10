@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>arXiv cs.AI Research Agent</title>
+<style>
+    :root {
+        --bg-main: #0f172a;
+        --bg-panel: #1e293b;
+        --text-main: #e2e8f0;
+        --text-muted: #94a3b8;
+        --accent: #3b82f6;
+        --user-msg: #334155;
+        --agent-msg: #1e293b;
+        --border: #334155;
+    }
+    * { box-sizing: border-box; font-family: 'Courier New', Courier, monospace; margin: 0; padding: 0; }
+    body { background-color: var(--bg-main); color: var(--text-main); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    
+    header { display: flex; justify-content: space-between; align-items: center; padding: 1rem 2rem; background-color: var(--bg-panel); border-bottom: 1px solid var(--border); }
+    header h1 { font-size: 1.2rem; }
+    button { background-color: var(--accent); color: white; border: none; padding: 0.5rem 1rem; cursor: pointer; border-radius: 4px; font-weight: bold; }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .main-container { display: flex; flex: 1; overflow: hidden; }
+    
+    .chat-container { flex: 1; display: flex; flex-direction: column; }
+    .messages-area { flex: 1; padding: 1.5rem; overflow-y: auto; display: flex; flex-direction: column; gap: 1rem; }
+    
+    .input-area { padding: 1rem; background-color: var(--bg-panel); border-top: 1px solid var(--border); display: flex; gap: 0.5rem; }
+    .input-area input { flex: 1; padding: 0.75rem; background-color: var(--bg-main); border: 1px solid var(--border); color: var(--text-main); border-radius: 4px; font-size: 1rem; outline: none; }
+    
+    .sidebar { width: 300px; background-color: var(--bg-panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; transition: all 0.3s ease; }
+    .sidebar.collapsed { width: 0; border-left: none; overflow: hidden; }
+    .sidebar-header { padding: 1rem; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+    .sidebar-content { padding: 1rem; overflow-y: auto; flex: 1; font-size: 0.85rem; }
+    .debug-section { margin-bottom: 1rem; }
+    .debug-title { color: var(--text-muted); text-transform: uppercase; font-size: 0.75rem; margin-bottom: 0.25rem; }
+    .debug-value { background-color: var(--bg-main); padding: 0.5rem; border-radius: 4px; word-wrap: break-word; }
+
+    .msg-wrapper { display: flex; flex-direction: column; max-width: 80%; }
+    .msg-user { align-self: flex-end; background-color: var(--user-msg); border-radius: 8px 8px 0 8px; padding: 1rem; }
+    .msg-agent { align-self: flex-start; background-color: var(--agent-msg); border-radius: 8px 8px 8px 0; padding: 1rem; border: 1px solid var(--border); }
+    
+    .msg-content { white-space: pre-wrap; line-height: 1.5; }
+    
+    .msg-footer { margin-top: 0.75rem; display: flex; flex-wrap: wrap; gap: 0.5rem; font-size: 0.75rem; align-items: center; border-top: 1px solid var(--border); padding-top: 0.5rem; }
+    
+    .tag { padding: 0.2rem 0.5rem; border-radius: 12px; font-weight: bold; text-transform: uppercase; font-size: 0.65rem; }
+    .tag-blue { background-color: #1e3a8a; color: #93c5fd; }
+    .tag-orange { background-color: #7c2d12; color: #fdba74; }
+    .tag-yellow { background-color: #713f12; color: #fde047; }
+    .tag-red { background-color: #7f1d1d; color: #fca5a5; }
+    .tag-green { background-color: #14532d; color: #86efac; }
+    
+    .sources-list { margin-top: 0.5rem; width: 100%; display: flex; flex-direction: column; gap: 0.25rem; }
+    .source-link { color: var(--accent); text-decoration: none; }
+    .source-link:hover { text-decoration: underline; }
+
+    .typing { align-self: flex-start; color: var(--text-muted); font-style: italic; display: none; padding: 0.5rem 1rem; }
+</style>
+</head>
+<body>
+
+<header>
+    <h1>arXiv cs.AI Research Agent</h1>
+    <div style="display: flex; gap: 1rem;">
+        <button id="toggleDebugBtn">Toggle Debug</button>
+        <button id="newSessionBtn">New Session</button>
+    </div>
+</header>
+
+<div class="main-container">
+    <div class="chat-container">
+        <div class="messages-area" id="chatArea">
+            <!-- Messages go here -->
+        </div>
+        <div class="typing" id="typingIndicator">Agent is reasoning...</div>
+        <div class="input-area">
+            <input type="text" id="userInput" placeholder="Ask about AI papers..." autocomplete="off" />
+            <button id="sendBtn">Send</button>
+        </div>
+    </div>
+    
+    <div class="sidebar" id="debugSidebar">
+        <div class="sidebar-header">
+            <h3>Debug Panel</h3>
+        </div>
+        <div class="sidebar-content" id="debugContent">
+            <div class="debug-section">
+                <div class="debug-title">Session ID</div>
+                <div class="debug-value" id="debugSessionId">-</div>
+            </div>
+            <div class="debug-section">
+                <div class="debug-title">Last Action</div>
+                <div class="debug-value" id="debugAction">-</div>
+            </div>
+            <div class="debug-section">
+                <div class="debug-title">Confidence</div>
+                <div class="debug-value" id="debugConfidence">-</div>
+            </div>
+            <div class="debug-section">
+                <div class="debug-title">Semantic Memory</div>
+                <div class="debug-value" id="debugMemory">-</div>
+            </div>
+            <div class="debug-section">
+                <div class="debug-title">Sources (Debug)</div>
+                <div class="debug-value" id="debugSources">-</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let sessionId = "";
+    
+    const elements = {
+        chatArea: document.getElementById("chatArea"),
+        userInput: document.getElementById("userInput"),
+        sendBtn: document.getElementById("sendBtn"),
+        newSessionBtn: document.getElementById("newSessionBtn"),
+        toggleDebugBtn: document.getElementById("toggleDebugBtn"),
+        debugSidebar: document.getElementById("debugSidebar"),
+        typingIndicator: document.getElementById("typingIndicator"),
+        
+        debugSessionId: document.getElementById("debugSessionId"),
+        debugAction: document.getElementById("debugAction"),
+        debugConfidence: document.getElementById("debugConfidence"),
+        debugMemory: document.getElementById("debugMemory"),
+        debugSources: document.getElementById("debugSources")
+    };
+    
+    // Toggle Sidebar
+    elements.toggleDebugBtn.addEventListener("click", () => {
+        elements.debugSidebar.classList.toggle("collapsed");
+    });
+    
+    // New Session
+    elements.newSessionBtn.addEventListener("click", async () => {
+        if(sessionId) {
+            // Tell backend to delete session to clear memory
+            try { await fetch('/session/' + sessionId, { method: 'DELETE' }); } catch(e) {}
+            sessionId = "";
+        }
+        elements.chatArea.innerHTML = "";
+        updateDebugPanel(null);
+        elements.debugSessionId.innerText = "-";
+    });
+    
+    // Send Message
+    elements.sendBtn.addEventListener("click", sendMessage);
+    elements.userInput.addEventListener("keypress", (e) => {
+        if(e.key === "Enter") sendMessage();
+    });
+    
+    function appendUserMessage(text) {
+        const div = document.createElement("div");
+        div.className = "msg-wrapper msg-user";
+        div.innerHTML = `<div class="msg-content">${escapeHTML(text)}</div>`;
+        elements.chatArea.appendChild(div);
+        scrollToBottom();
+    }
+    
+    function appendAgentMessage(response, action, confidence, sources) {
+        const div = document.createElement("div");
+        div.className = "msg-wrapper msg-agent";
+        
+        let contentHtml = `<div class="msg-content">${escapeHTML(response)}</div>`;
+        
+        let footerHtml = `<div class="msg-footer">`;
+        
+        if(action) {
+            let actionClass = "tag-blue";
+            if(action === "tool") actionClass = "tag-orange";
+            if(action === "clarify") actionClass = "tag-yellow";
+            if(action === "refuse") actionClass = "tag-red";
+            footerHtml += `<span class="tag ${actionClass}">${action}</span>`;
+        }
+        
+        if(confidence && confidence !== "none") {
+            let confClass = "tag-green";
+            if(confidence === "medium") confClass = "tag-yellow";
+            if(confidence === "low") confClass = "tag-red";
+            footerHtml += `<span class="tag ${confClass}">Conf: ${confidence}</span>`;
+        }
+        
+        if(sources && sources.length > 0) {
+            let sourcesHtml = `<div class="sources-list"><strong>Sources:</strong>`;
+            sources.forEach(s => {
+                const url = s.url || "#";
+                const title = s.title || "Untitled Source";
+                sourcesHtml += `<a href="${escapeHTML(url)}" target="_blank" class="source-link">[↗] ${escapeHTML(title)}</a>`;
+            });
+            sourcesHtml += `</div>`;
+            footerHtml += sourcesHtml;
+        }
+        
+        footerHtml += `</div>`;
+        
+        if(action || (sources && sources.length > 0)) {
+            contentHtml += footerHtml;
+        }
+        
+        div.innerHTML = contentHtml;
+        elements.chatArea.appendChild(div);
+        scrollToBottom();
+    }
+    
+    function appendError(text) {
+        const div = document.createElement("div");
+        div.className = "msg-wrapper msg-agent";
+        div.innerHTML = `<div class="msg-content" style="color: #fca5a5;">Error: ${escapeHTML(text)}</div>`;
+        elements.chatArea.appendChild(div);
+        scrollToBottom();
+    }
+    
+    async function sendMessage() {
+        const text = elements.userInput.value.trim();
+        if(!text) return;
+        
+        elements.userInput.value = "";
+        elements.userInput.disabled = true;
+        elements.sendBtn.disabled = true;
+        
+        appendUserMessage(text);
+        elements.typingIndicator.style.display = "block";
+        
+        try {
+            const reqBody = { message: text };
+            if(sessionId) reqBody.session_id = sessionId;
+            
+            const res = await fetch("http://127.0.0.1:8000/chat", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(reqBody)
+            });
+            
+            if(!res.ok) {
+                const errorData = await res.json().catch(() => ({}));
+                throw new Error(errorData.detail || "API responded with status " + res.status);
+            }
+            
+            const data = await res.json();
+            
+            if(data.session_id) {
+                sessionId = data.session_id;
+                elements.debugSessionId.innerText = sessionId;
+            }
+            
+            appendAgentMessage(data.response, data.agent_action, data.confidence, data.sources);
+            updateDebugPanel(data);
+            
+        } catch(err) {
+            console.error("Fetch error:", err);
+            let msg = err.message;
+            if(msg.includes("Failed to fetch")) {
+                msg = "Cannot connect to API. Make sure the server is running at http://127.0.0.1:8000";
+            }
+            appendError(msg);
+        } finally {
+            elements.typingIndicator.style.display = "none";
+            elements.userInput.disabled = false;
+            elements.sendBtn.disabled = false;
+            elements.userInput.focus();
+        }
+    }
+    
+    function updateDebugPanel(data) {
+        if(!data) {
+            elements.debugAction.innerText = "-";
+            elements.debugConfidence.innerText = "-";
+            elements.debugMemory.innerText = "-";
+            elements.debugSources.innerText = "-";
+            return;
+        }
+        
+        elements.debugAction.innerText = data.agent_action || "none";
+        elements.debugConfidence.innerText = data.confidence || "none";
+        
+        const mem = data.debug && data.debug.semantic_memory ? data.debug.semantic_memory : [];
+        elements.debugMemory.innerHTML = mem.length > 0 
+            ? mem.map(m => `&bull; ${escapeHTML(m)}`).join("<br>")
+            : "none";
+            
+        const srcs = data.sources || [];
+        elements.debugSources.innerHTML = srcs.length > 0
+            ? srcs.map(s => `[${s.score ? s.score.toFixed(2) : '-'}] ${escapeHTML(s.title || "Unknown")}`).join("<br>")
+            : "none";
+    }
+    
+    function scrollToBottom() {
+        elements.chatArea.scrollTop = elements.chatArea.scrollHeight;
+    }
+    
+    function escapeHTML(str) {
+        return (str || "").toString()
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#039;");
+    }
+</script>
+</body>
+</html>
