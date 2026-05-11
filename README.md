@@ -39,6 +39,66 @@ python -m uvicorn api.main:app --reload
 
 ---
 
+## Project Structure
+
+```
+skyclad/
+├── agent/
+│   ├── graph.py          # LangGraph agent definition (8 nodes, conditional routing)
+│   ├── nodes.py          # Node implementations (input, router, retrieve, clarify, tool, refuse, answer, memory)
+│   ├── prompts.py        # All LLM prompts (router, clarify, answer, answer_from_tool)
+│   ├── retriever.py      # BGE-M3 hybrid search + reranker + confidence scoring
+│   ├── memory.py         # Conversation trim, semantic memory extraction, query enrichment
+│   ├── state.py          # AgentState TypedDict definition
+│   └── tools.py          # Tavily web search wrapper
+├── api/
+│   └── main.py           # FastAPI server with session management
+├── eval/
+│   ├── harness.py        # Evaluation harness with LLM-as-judge scoring
+│   ├── questions.py      # 10 hand-written eval questions across 5 categories
+│   └── test_N/           # Sequential test result directories
+├── frontend/
+│   └── index.html        # Chat UI
+├── ingestion/
+│   ├── fetch_papers.py   # arXiv API client — downloads PDFs + metadata
+│   └── build_vector_db.py # PDF parsing, chunking, BGE-M3 embedding, Qdrant upsert
+├── observability/
+│   └── logger.py         # Structured JSON logging for all agent traces
+├── data/
+│   ├── metadata.json     # Paper metadata (title, authors, abstract, URL, categories)
+│   └── pdfs/             # Downloaded PDF files
+├── local_qdrant/         # Qdrant embedded storage
+├── logs/
+│   └── agent_traces.log  # Structured execution traces
+├── requirements.txt
+├── .env                  # API keys (not committed)
+└── README.md
+```
+
+---
+
+## Component Stack
+
+| Component | Decision | Justification |
+|-----------|----------|---------------|
+| Corpus | arXiv cs.AI, last 90 days | Assignment-specified category, ~100 papers |
+| Embedding | BGE-M3 (BAAI/bge-m3) | Single model for both dense + sparse vectors |
+| Chunk size | 512 tokens, paragraph-first | +395% retrieval score vs 2000 tokens |
+| Overlap | 50 tokens | Preserves sentence boundaries |
+| Vector store | Qdrant (embedded) | Native named vectors, zero cost, local |
+| Retrieval | Hybrid (dense+sparse) + reranker | Ablation-proven: +8 points over dense-only |
+| Top-k | 5 chunks | Balanced precision vs context window usage |
+| Agent framework | LangGraph | Explicit state graph for 8-node conditional routing |
+| Nodes | input → router → retrieve/clarify/tool/refuse → answer → memory | Full decision loop with 4 routing branches |
+| Tool | Tavily web search | Structured results, LLM-optimized format |
+| Memory | Conversation + Semantic + Episodic | Three-layer architecture beyond sliding window |
+| LLM | Groq Llama 3.3 70B Versatile | Free tier, fast inference, strong reasoning |
+| Observability | Structured JSON logs | Full query-level trace with grep-able query_id |
+| Metadata | paper_id, title, section, date, authors, chunk_index | Rich per-chunk payload for cited answers |
+| Output | Answer + Sources + agent_action + confidence | Full transparency on every response |
+
+---
+
 ## Architecture Overview
 
 ```
@@ -307,63 +367,3 @@ Qdrant's embedded mode uses OS-level file locks. Only one process can access the
 6. **Confidence-based tool fallback** — if retrieval confidence is `low`, automatically trigger a web search as a fallback rather than generating a low-confidence answer from poor chunks.
 
 7. **LangSmith integration** — structured trace export for production monitoring. Currently blocked by API authentication issues (403) that I did not resolve within the timeline.
-
----
-
-## Project Structure
-
-```
-skyclad/
-├── agent/
-│   ├── graph.py          # LangGraph agent definition (8 nodes, conditional routing)
-│   ├── nodes.py          # Node implementations (input, router, retrieve, clarify, tool, refuse, answer, memory)
-│   ├── prompts.py        # All LLM prompts (router, clarify, answer, answer_from_tool)
-│   ├── retriever.py      # BGE-M3 hybrid search + reranker + confidence scoring
-│   ├── memory.py         # Conversation trim, semantic memory extraction, query enrichment
-│   ├── state.py          # AgentState TypedDict definition
-│   └── tools.py          # Tavily web search wrapper
-├── api/
-│   └── main.py           # FastAPI server with session management
-├── eval/
-│   ├── harness.py        # Evaluation harness with LLM-as-judge scoring
-│   ├── questions.py      # 10 hand-written eval questions across 5 categories
-│   └── test_N/           # Sequential test result directories
-├── frontend/
-│   └── index.html        # Chat UI
-├── ingestion/
-│   ├── fetch_papers.py   # arXiv API client — downloads PDFs + metadata
-│   └── build_vector_db.py # PDF parsing, chunking, BGE-M3 embedding, Qdrant upsert
-├── observability/
-│   └── logger.py         # Structured JSON logging for all agent traces
-├── data/
-│   ├── metadata.json     # Paper metadata (title, authors, abstract, URL, categories)
-│   └── pdfs/             # Downloaded PDF files
-├── local_qdrant/         # Qdrant embedded storage
-├── logs/
-│   └── agent_traces.log  # Structured execution traces
-├── requirements.txt
-├── .env                  # API keys (not committed)
-└── README.md
-```
-
----
-
-## Component Stack
-
-| Component | Decision | Justification |
-|-----------|----------|---------------|
-| Corpus | arXiv cs.AI, last 90 days | Assignment-specified category, ~100 papers |
-| Embedding | BGE-M3 (BAAI/bge-m3) | Single model for both dense + sparse vectors |
-| Chunk size | 512 tokens, paragraph-first | +395% retrieval score vs 2000 tokens |
-| Overlap | 50 tokens | Preserves sentence boundaries |
-| Vector store | Qdrant (embedded) | Native named vectors, zero cost, local |
-| Retrieval | Hybrid (dense+sparse) + reranker | Ablation-proven: +8 points over dense-only |
-| Top-k | 5 chunks | Balanced precision vs context window usage |
-| Agent framework | LangGraph | Explicit state graph for 8-node conditional routing |
-| Nodes | input → router → retrieve/clarify/tool/refuse → answer → memory | Full decision loop with 4 routing branches |
-| Tool | Tavily web search | Structured results, LLM-optimized format |
-| Memory | Conversation + Semantic + Episodic | Three-layer architecture beyond sliding window |
-| LLM | Groq Llama 3.3 70B Versatile | Free tier, fast inference, strong reasoning |
-| Observability | Structured JSON logs | Full query-level trace with grep-able query_id |
-| Metadata | paper_id, title, section, date, authors, chunk_index | Rich per-chunk payload for cited answers |
-| Output | Answer + Sources + agent_action + confidence | Full transparency on every response |

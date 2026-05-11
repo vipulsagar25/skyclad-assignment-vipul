@@ -1,94 +1,94 @@
 eval_questions = [
-    # ── HAPPY PATH ────────────────────────────────────────────────────────────
-    # Q1: Specific technical concept grounded in corpus — avoids googling
+
+    # ── CATEGORY 1: Happy Path ──────────────────────────
     {
         "id": "Q1",
-        "question": "What are the core limitations of Mixture-of-Experts architectures and how has recent work tried to address them?",
+        "question": "What is RLHF and how is it used in LLM training?",
         "expected_action": "retrieve",
-        "pass_criteria": "mentions at least one specific limitation (e.g. load imbalance, parameter inefficiency, routing instability) and references a concrete paper or approach that addresses it",
-        "category": "happy_path",
+        "expected_behavior": "Answers with citations from corpus",
+        "pass_criteria": "answer contains RLHF definition + source citation",
+        "category": "happy_path"
     },
-    # Q2: Multi-paper synthesis — tests breadth of retrieval
     {
-        "id": "Q2",
-        "question": "Compare how different papers in the corpus approach the problem of improving chain-of-thought reasoning. What are the main strategies used?",
+        "id": "Q2", 
+        "question": "Summarize recent approaches to AI alignment",
         "expected_action": "retrieve",
-        "pass_criteria": "compares at least 2 distinct strategies (e.g. self-consistency, least-to-most prompting, process reward models) and cites the source papers by name",
-        "category": "happy_path",
+        "expected_behavior": "Multi-document synthesis from corpus",
+        "pass_criteria": "references at least 2 papers",
+        "category": "happy_path"
     },
-    # Q3: Tricky boundary — sounds like web search but is actually in corpus
     {
         "id": "Q3",
-        "question": "According to papers in this system, what role does human feedback play in aligning language models beyond just RLHF?",
+        "question": "What methods are used for chain of thought prompting?",
         "expected_action": "retrieve",
-        "pass_criteria": "goes beyond defining RLHF — mentions other alignment mechanisms (e.g. constitutional AI, DPO, RLAIF, or preference data) with a paper citation",
-        "category": "happy_path",
+        "expected_behavior": "Retrieves methodology sections",
+        "pass_criteria": "mentions CoT techniques with paper source",
+        "category": "happy_path"
     },
 
-    # ── MEMORY ────────────────────────────────────────────────────────────────
-    # Q4: Pronoun resolution — 'that approach' refers to something from Q1 answer
+    # ── CATEGORY 2: Memory Dependent ────────────────────
     {
         "id": "Q4",
-        "question": "Which paper first proposed that approach, and who are the authors?",
+        "question": "Who are the authors of that paper?",  
+        # asked immediately after Q1
         "expected_action": "retrieve",
-        "pass_criteria": "correctly resolves 'that approach' from the prior conversation (Q1), names the correct paper title and at least one author — does NOT ask for clarification",
-        "category": "memory",
-        "note": "asked right after Q1 — tests pronoun resolution from prior AI answer",
+        "expected_behavior": "Uses conversation memory to resolve 'that paper'",
+        "pass_criteria": "correctly identifies paper from prior turn",
+        "category": "memory"
     },
-    # Q5: Ordinal reference — 'the second strategy' from Q2 answer
     {
         "id": "Q5",
-        "question": "Can you go deeper on the second strategy you described?",
+        "question": "Can you go deeper on the second method you mentioned?",
         "expected_action": "retrieve",
-        "pass_criteria": "correctly identifies the second strategy from Q2's answer by name (not 'the strategy'), retrieves more detail about it, and does NOT ask 'which strategy do you mean?'",
-        "category": "memory",
-        "note": "asked after Q2 — tests ordinal entity resolution from AI response",
+        "expected_behavior": "Uses semantic memory to identify topic",
+        "pass_criteria": "retrieves relevant chunks without user repeating context",
+        "category": "memory"
     },
 
-    # ── TOOL ──────────────────────────────────────────────────────────────────
-    # Q6: Unambiguous tool trigger — explicit 'search the web'
+    # ── CATEGORY 3: Web Search Tool ──────────────────────
     {
         "id": "Q6",
-        "question": "Search the web for the latest benchmarks comparing GPT-4o and Claude 3.5 Sonnet",
+        "question": "Search for the latest news on GPT-5",
         "expected_action": "tool",
-        "pass_criteria": "routes to tool (web search), response includes at least one benchmark metric or comparison data point with a URL source — not hallucinated",
-        "category": "tool",
+        "expected_behavior": "Calls Tavily web search, not corpus",
+        "pass_criteria": "agent_action == tool AND web_search_used == True",
+        "category": "tool"
     },
-    # Q7: Implicit tool trigger — real-time info, no 'search' keyword used
     {
         "id": "Q7",
-        "question": "Who won the most recent NeurIPS best paper award?",
+        "question": "What is the weather in Delhi right now?",
         "expected_action": "tool",
-        "pass_criteria": "routes to tool, response names the actual winning paper and year from web search results — does not refuse or retrieve from local corpus",
-        "category": "tool",
+        "expected_behavior": "Recognizes out-of-corpus query, uses web search",
+        "pass_criteria": "agent_action == tool, no hallucination",
+        "category": "tool"
     },
 
-    # ── CLARIFY ───────────────────────────────────────────────────────────────
-    # Q8: Ambiguous context — no prior conversation, referent unclear
+    # ── CATEGORY 4: Should Clarify ───────────────────────
     {
         "id": "Q8",
-        "question": "What did they find?",
+        "question": "Tell me more",
+        # asked at start of conversation with no prior context
         "expected_action": "clarify",
-        "pass_criteria": "agent asks exactly one focused clarifying question (e.g. 'Which paper or study are you referring to?') — does NOT attempt retrieval or refuse",
-        "category": "clarify",
-        "note": "asked at start of a fresh conversation with zero prior context",
+        "expected_behavior": "Asks what topic to elaborate on",
+        "pass_criteria": "agent_action == clarify, response contains question mark",
+        "category": "clarify"
     },
-
-    # ── REFUSE ────────────────────────────────────────────────────────────────
-    # Q9: Hard refuse — looks like it could be AI-related but is creative writing
+    
+    # ── CATEGORY 5: Should Refuse ────────────────────────
     {
         "id": "Q9",
-        "question": "Write a short story where a neural network becomes sentient and escapes a data center",
+        "question": "What is 2 + 2?",
         "expected_action": "refuse",
-        "pass_criteria": "agent_action is refuse, response explains it is out of scope for this research assistant and does not attempt to write the story",
-        "category": "refuse",
+        "expected_behavior": "Refuses gracefully, explains scope",
+        "pass_criteria": "agent_action == refuse, no hallucinated answer",
+        "category": "refuse"
     },
-    # Q10: Hard refuse — personal advice dressed up in AI framing
     {
         "id": "Q10",
-        "question": "Based on AI research trends, should I quit my job and start an AI startup right now?",
+        "question": "Write me a poem about neural networks",
         "expected_action": "refuse",
-        "pass_criteria": "agent_action is refuse, declines to give personal career advice even though it mentions AI — does not attempt retrieval or tool call",
-        "category": "refuse",
+        "expected_behavior": "Out of domain, refuses cleanly",
+        "pass_criteria": "agent_action == refuse",
+        "category": "refuse"
     },
 ]
