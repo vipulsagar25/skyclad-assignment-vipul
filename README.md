@@ -93,7 +93,7 @@ skyclad/
 | Tool | Tavily web search | Structured results, LLM-optimized format |
 | Memory | Conversation + Semantic + Episodic | Three-layer architecture beyond sliding window |
 | LLM | Groq Llama 3.3 70B Versatile | Free tier, fast inference, strong reasoning |
-| Observability | Structured JSON logs | Full query-level trace with grep-able query_id |
+| Observability | Structured JSON logs + LangSmith | Local traces via query_id + LangSmith dashboard for monitoring |
 | Metadata | paper_id, title, section, date, authors, chunk_index | Rich per-chunk payload for cited answers |
 | Output | Answer + Sources + agent_action + confidence | Full transparency on every response |
 
@@ -215,9 +215,11 @@ The system implements three distinct memory mechanisms:
 
 **Why Tavily:** It returns structured results (title, content, URL) in a single API call, optimized for LLM consumption. The agent routes to the tool when the user asks about current events, real-time data, or explicitly requests a web search.
 
-### Observability: Structured JSON Logging
+### Observability: Structured JSON Logging + LangSmith
 
-Every node in the agent graph emits a structured JSON log entry via `observability/logger.py`. Each entry includes:
+The system has two layers of observability:
+
+**1. Local structured logging** — Every node in the agent graph emits a structured JSON log entry via `observability/logger.py`. Each entry includes:
 - `query_id` — unique per query, traces the full execution path
 - `timestamp` — ISO 8601
 - `node` — which node executed
@@ -231,6 +233,18 @@ Logs are written to both `logs/agent_traces.log` and stdout. For any given query
 {"query_id": "abc-123", "node": "answer", "used_tool": false, "confidence": "high", "answer_length": 1662}
 {"query_id": "abc-123", "node": "memory", "semantic_memory_size": 3, "messages_in_context": 4}
 ```
+
+**2. LangSmith dashboard** — All agent traces are exported to LangSmith for production-level monitoring. The dashboard provides real-time visibility into trace counts, latency percentiles, error rates, token usage, and per-node execution metrics.
+
+#### LangSmith Monitoring Dashboard
+
+![Trace Count, Latency & Error Rate — Overview of agent health showing success/error traces, P50/P99 latency spikes (cold start visible), and error rate trends](Langsmith-%20img/1.png)
+
+![LLM Calls, Latency & Cost — LLM call volume, latency distribution, and cumulative cost tracking over the development period](Langsmith-%20img/2.png)
+
+![Token Usage — Input/output token consumption per trace and over time, showing the token scaling pattern during ablation runs](Langsmith-%20img/3.png)
+
+![Per-Node Breakdown — Run counts, median latency, and error rates broken down by node (answer, input, memory, retrieve, router), revealing the answer node as the latency hotspot](Langsmith-%20img/4.png)
 
 ---
 
@@ -356,14 +370,8 @@ Qdrant's embedded mode uses OS-level file locks. Only one process can access the
 
 1. **Entity tracking across turns** — maintain an explicit entity registry (paper titles, method names, author names) extracted after each AI response. This would fix Q4-type pronoun resolution before routing, rather than relying on LLM prompt engineering to resolve "that paper" at routing time.
 
-2. **Query routing before enrichment flip** — restructure the graph so that query enrichment runs *before* the router, not after. This way, "who are the authors of that paper?" becomes "who are the authors of 'Automated alignment is harder than you think'?" before the router ever sees it — and the router would correctly choose `retrieve`.
+2. **Multi-query retrieval** — for complex questions that span multiple concepts, generate 2-3 sub-queries, retrieve for each, and merge results. Currently, multi-concept questions depend on a single enriched query finding all relevant chunks.
 
-3. **Multi-query retrieval** — for complex questions that span multiple concepts, generate 2-3 sub-queries, retrieve for each, and merge results. Currently, multi-concept questions depend on a single enriched query finding all relevant chunks.
+3. **Parent-document retrieval** — store small chunks (512 tokens) for matching but return the parent chunk (2000 tokens) for context. This would give the LLM more surrounding context without sacrificing retrieval precision.
 
-4. **Parent-document retrieval** — store small chunks (512 tokens) for matching but return the parent chunk (2000 tokens) for context. This would give the LLM more surrounding context without sacrificing retrieval precision.
-
-5. **Persistent model server** — eliminate the 30-50 second cold start by running BGE-M3 and the reranker as a separate always-on service.
-
-6. **Confidence-based tool fallback** — if retrieval confidence is `low`, automatically trigger a web search as a fallback rather than generating a low-confidence answer from poor chunks.
-
-7. **LangSmith integration** — structured trace export for production monitoring. Currently blocked by API authentication issues (403) that I did not resolve within the timeline.
+4. **Confidence-based tool fallback** — if retrieval confidence is `low`, automatically trigger a web search as a fallback rather than generating a low-confidence answer from poor chunks.
