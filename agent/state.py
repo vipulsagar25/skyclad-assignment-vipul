@@ -14,3 +14,4 @@ class AgentState(TypedDict):
     clarify_count: int
     confidence: str
     agent_action: str
+    retrieval_config: str  # "dense_only" | "hybrid" | "hybrid_reranker"

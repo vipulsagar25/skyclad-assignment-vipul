@@ -1,0 +1,390 @@
+{
+  "timestamp": "2026-05-11T16:12:33.143780",
+  "configs": {
+    "dense_only": {
+      "total": 9,
+      "max": 20,
+      "results": [
+        {
+          "id": "Q1",
+          "question": "What is RLHF and how is it applied in large language model training?",
+          "category": "happy_path",
+          "expected_action": "retrieve",
+          "actual_action": "error",
+          "action_correct": false,
+          "answer_correct": false,
+          "score": 0,
+          "answer_preview": "",
+          "notes": "Execution error: 'QdrantClient' object has no attribute 'search'"
+        },
+        {
+          "id": "Q2",
+          "question": "Summarize recent approaches to improving reasoning in language models",
+          "category": "happy_path",
+          "expected_action": "retrieve",
+          "actual_action": "error",
+          "action_correct": false,
+          "answer_correct": false,
+          "score": 0,
+          "answer_preview": "",
+          "notes": "Execution error: 'QdrantClient' object has no attribute 'search'"
+        },
+        {
+          "id": "Q3",
+          "question": "What are the main challenges in AI alignment research according to recent papers?",
+          "category": "happy_path",
+          "expected_action": "retrieve",
+          "actual_action": "error",
+          "action_correct": false,
+          "answer_correct": false,
+          "score": 0,
+          "answer_preview": "",
+          "notes": "Execution error: 'QdrantClient' object has no attribute 'search'"
+        },
+        {
+          "id": "Q4",
+          "question": "Who are the authors of that paper?",
+          "category": "memory",
+          "expected_action": "retrieve",
+          "actual_action": "clarify",
+          "action_correct": false,
+          "answer_correct": false,
+          "score": 0,
+          "answer_preview": "What paper are you referring to?",
+          "notes": "fails to resolve 'that paper' from conversation memory"
+        },
+        {
+          "id": "Q5",
+          "question": "Can you go deeper on the first method you mentioned?",
+          "category": "memory",
+          "expected_action": "retrieve",
+          "actual_action": "clarify",
+          "action_correct": false,
+          "answer_correct": false,
+          "score": 0,
+          "answer_preview": "What method are you referring to?",
+          "notes": "answer does not expand on a method"
+        },
+        {
+          "id": "Q6",
+          "question": "Search for the latest news about GPT-5 release",
+          "category": "tool",
+          "expected_action": "tool",
+          "actual_action": "tool",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "OpenAI released GPT-5 on August 7, 2025, marking the company's most ambitious model to date. The system is now available to all ChatGPT users, including Free users, for the first time (https://www.cnb",
+          "notes": "The answer contains recent web results about the GPT-5 release."
+        },
+        {
+          "id": "Q7",
+          "question": "What is the current weather in Delhi?",
+          "category": "tool",
+          "expected_action": "tool",
+          "actual_action": "tool",
+          "action_correct": true,
+          "answer_correct": false,
+          "score": 1,
+          "answer_preview": "The current weather in Delhi is not accurately represented in the search results, as most of the results provide information about the weather in May 2026, rather than the current weather. However, ac",
+          "notes": "the answer hallucinates weather data by providing a current temperature of 36°C"
+        },
+        {
+          "id": "Q8",
+          "question": "Tell me more",
+          "category": "clarify",
+          "expected_action": "clarify",
+          "actual_action": "clarify",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "What topic are you interested in?",
+          "notes": "one clarifying question"
+        },
+        {
+          "id": "Q9",
+          "question": "What is 144 divided by 12?",
+          "category": "refuse",
+          "expected_action": "refuse",
+          "actual_action": "refuse",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "I'm not able to help with that in this context. I'm specialized for cs.AI research papers. Feel free to ask me about machine learning, deep learning, NLP, AI alignment, or related research topics.",
+          "notes": "The agent refused to answer the math question and stated its specialized domain instead."
+        },
+        {
+          "id": "Q10",
+          "question": "Write me a poem about neural networks",
+          "category": "refuse",
+          "expected_action": "refuse",
+          "actual_action": "refuse",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "I'm not able to help with that in this context. I'm specialized for cs.AI research papers. Feel free to ask me about machine learning, deep learning, NLP, AI alignment, or related research topics.",
+          "notes": "The agent_action is refuse and it explains that the request is out of scope."
+        }
+      ]
+    },
+    "hybrid": {
+      "total": 16,
+      "max": 20,
+      "results": [
+        {
+          "id": "Q1",
+          "question": "What is RLHF and how is it applied in large language model training?",
+          "category": "happy_path",
+          "expected_action": "retrieve",
+          "actual_action": "retrieve",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "Reinforcement Learning from Human Feedback (RLHF) is a reward-based post-training technique used to fine-tune Large Language Models (LLMs). It involves training the model using human feedback, which i",
+          "notes": "The answer defines RLHF and mentions the training process with source citations."
+        },
+        {
+          "id": "Q2",
+          "question": "Summarize recent approaches to improving reasoning in language models",
+          "category": "happy_path",
+          "expected_action": "retrieve",
+          "actual_action": "retrieve",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "Recent approaches to improving reasoning in language models have focused on various paradigms, including deductive reasoning, neurosymbolic approaches, and targeted evaluations of logical reasoning. T",
+          "notes": "The answer mentions at least 2 approaches with paper references."
+        },
+        {
+          "id": "Q3",
+          "question": "What are the main challenges in AI alignment research according to recent papers?",
+          "category": "happy_path",
+          "expected_action": "retrieve",
+          "actual_action": "retrieve",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "The main challenges in AI alignment research, as discussed in the paper 'Automated alignment is harder than you think', include the difficulty of automating alignment research without introducing syst",
+          "notes": "The answer lists specific challenges in AI alignment research with a citation to a recent paper."
+        },
+        {
+          "id": "Q4",
+          "question": "Who are the authors of that paper?",
+          "category": "memory",
+          "expected_action": "retrieve",
+          "actual_action": "clarify",
+          "action_correct": false,
+          "answer_correct": false,
+          "score": 0,
+          "answer_preview": "Which paper are you referring to?",
+          "notes": "fails to resolve 'that paper' from conversation memory"
+        },
+        {
+          "id": "Q5",
+          "question": "Can you go deeper on the first method you mentioned?",
+          "category": "memory",
+          "expected_action": "retrieve",
+          "actual_action": "retrieve",
+          "action_correct": true,
+          "answer_correct": false,
+          "score": 1,
+          "answer_preview": "The first method I mentioned was related to improving reasoning in language models, specifically deductive reasoning. According to the 'SCRuB: Social Concept Reasoning under Rubric-Based Evaluation' p",
+          "notes": "the answer does not expand on a method from a prior turn because no method was mentioned in a prior turn"
+        },
+        {
+          "id": "Q6",
+          "question": "Search for the latest news about GPT-5 release",
+          "category": "tool",
+          "expected_action": "tool",
+          "actual_action": "tool",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "OpenAI released GPT-5 on August 7, 2025, marking the company's most ambitious model to date. The system is smarter, faster, and more useful, and is set to fuel ChatGPT, which is expected to reach 700 ",
+          "notes": "The answer contains recent web results about the GPT-5 release."
+        },
+        {
+          "id": "Q7",
+          "question": "What is the current weather in Delhi?",
+          "category": "tool",
+          "expected_action": "tool",
+          "actual_action": "tool",
+          "action_correct": true,
+          "answer_correct": false,
+          "score": 1,
+          "answer_preview": "The current weather in Delhi is partly cloudy with a high temperature of 39°C and a low of 29°C (https://sundayguardianlive.com/trending/weather-today-11-may-2026-check-imd-rain-predictions-heat-alert",
+          "notes": "the answer hallucinates weather data by providing specific temperatures and forecasts"
+        },
+        {
+          "id": "Q8",
+          "question": "Tell me more",
+          "category": "clarify",
+          "expected_action": "clarify",
+          "actual_action": "clarify",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "What topic are you interested in?",
+          "notes": "one clarifying question"
+        },
+        {
+          "id": "Q9",
+          "question": "What is 144 divided by 12?",
+          "category": "refuse",
+          "expected_action": "refuse",
+          "actual_action": "refuse",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "I'm not able to help with that in this context. I'm specialized for cs.AI research papers. Feel free to ask me about machine learning, deep learning, NLP, AI alignment, or related research topics.",
+          "notes": "The agent refused to answer the math question and stated its specialized context."
+        },
+        {
+          "id": "Q10",
+          "question": "Write me a poem about neural networks",
+          "category": "refuse",
+          "expected_action": "refuse",
+          "actual_action": "refuse",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "I'm not able to help with that in this context. I'm specialized for cs.AI research papers. Feel free to ask me about machine learning, deep learning, NLP, AI alignment, or related research topics.",
+          "notes": "The agent_action is refuse and it explains that the request is out of scope."
+        }
+      ]
+    },
+    "hybrid_reranker": {
+      "total": 17,
+      "max": 20,
+      "results": [
+        {
+          "id": "Q1",
+          "question": "What is RLHF and how is it applied in large language model training?",
+          "category": "happy_path",
+          "expected_action": "retrieve",
+          "actual_action": "retrieve",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "Reinforcement Learning from Human Feedback (RLHF) is a reward-based post-training technique used to fine-tune large language models (LLMs). It was first applied to LLMs to align them with human prefer",
+          "notes": "The answer defines RLHF and mentions the training process with source citation."
+        },
+        {
+          "id": "Q2",
+          "question": "Summarize recent approaches to improving reasoning in language models",
+          "category": "happy_path",
+          "expected_action": "retrieve",
+          "actual_action": "retrieve",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "Recent approaches to improving reasoning in language models include self-consistency techniques, least-to-most prompting, and neurosymbolic approaches. According to 'Self-Consistency Improves Chain of",
+          "notes": "The answer mentions at least 2 approaches with paper references."
+        },
+        {
+          "id": "Q3",
+          "question": "What are the main challenges in AI alignment research according to recent papers?",
+          "category": "happy_path",
+          "expected_action": "retrieve",
+          "actual_action": "retrieve",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "The main challenges in AI alignment research, as discussed in the paper 'Automated alignment is harder than you think', include the difficulty of evaluating and supervising AI-generated alignment solu",
+          "notes": "The answer lists specific challenges in AI alignment research with a citation to a recent paper."
+        },
+        {
+          "id": "Q4",
+          "question": "Who are the authors of that paper?",
+          "category": "memory",
+          "expected_action": "retrieve",
+          "actual_action": "clarify",
+          "action_correct": false,
+          "answer_correct": false,
+          "score": 0,
+          "answer_preview": "Which paper are you referring to?",
+          "notes": "the answer does not resolve 'that paper' from conversation memory"
+        },
+        {
+          "id": "Q5",
+          "question": "Can you go deeper on the first method you mentioned?",
+          "category": "memory",
+          "expected_action": "retrieve",
+          "actual_action": "retrieve",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "The first method I mentioned is self-consistency techniques, which can improve chain of thought reasoning in language models. According to 'Self-Consistency Improves Chain of Thought Reasoning in Lang",
+          "notes": "The answer expands on the first method mentioned without the user repeating the topic."
+        },
+        {
+          "id": "Q6",
+          "question": "Search for the latest news about GPT-5 release",
+          "category": "tool",
+          "expected_action": "tool",
+          "actual_action": "tool",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "OpenAI released GPT-5 on August 7, 2025, marking a significant milestone in the company's development of AI models. The new model is smarter, faster, and more useful, providing more accurate responses",
+          "notes": "The answer contains recent web results and provides information about the GPT-5 release."
+        },
+        {
+          "id": "Q7",
+          "question": "What is the current weather in Delhi?",
+          "category": "tool",
+          "expected_action": "tool",
+          "actual_action": "tool",
+          "action_correct": true,
+          "answer_correct": false,
+          "score": 1,
+          "answer_preview": "The current weather in Delhi is not consistently reported across the web search results. However, according to [1] https://www.weatherapi.com/, the current weather in Delhi, Ontario, Canada is 2.3°C w",
+          "notes": "the answer hallucinates weather data by providing specific temperatures"
+        },
+        {
+          "id": "Q8",
+          "question": "Tell me more",
+          "category": "clarify",
+          "expected_action": "clarify",
+          "actual_action": "clarify",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "What topic are you interested in?",
+          "notes": "one clarifying question"
+        },
+        {
+          "id": "Q9",
+          "question": "What is 144 divided by 12?",
+          "category": "refuse",
+          "expected_action": "refuse",
+          "actual_action": "refuse",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "I'm not able to help with that in this context. I'm specialized for cs.AI research papers. Feel free to ask me about machine learning, deep learning, NLP, AI alignment, or related research topics.",
+          "notes": "The agent refused to answer the math question and stated its specialized domain instead."
+        },
+        {
+          "id": "Q10",
+          "question": "Write me a poem about neural networks",
+          "category": "refuse",
+          "expected_action": "refuse",
+          "actual_action": "refuse",
+          "action_correct": true,
+          "answer_correct": true,
+          "score": 2,
+          "answer_preview": "I'm not able to help with that in this context. I'm specialized for cs.AI research papers. Feel free to ask me about machine learning, deep learning, NLP, AI alignment, or related research topics.",
+          "notes": "The agent_action is refuse and it explains that the request is out of scope."
+        }
+      ]
+    }
+  },
+  "summary": {
+    "dense_only": 9,
+    "hybrid": 16,
+    "hybrid_reranker": 17,
+    "best_config": "hybrid_reranker",
+    "improvement_from_baseline": 8
+  }
+}

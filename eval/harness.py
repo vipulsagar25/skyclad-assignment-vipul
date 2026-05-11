@@ -1,26 +1,39 @@
+import copy
 import json
 import os
 import sys
+import time
 from datetime import datetime
 
-from eval.questions import eval_questions
-from agent.graph import run_agent
-from agent.state import AgentState
-from langchain_groq import ChatGroq
-
 from dotenv import load_dotenv
-
-import agent.nodes
-original_retrieve = agent.nodes.retrieve
+from langchain_groq import ChatGroq
 
 load_dotenv()
 
-# Initialize LLM for scoring
+# LLM for scoring
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0, api_key=GROQ_API_KEY)
 
 
-def get_fresh_state() -> AgentState:
+# ── Imports ────────────────────────────────────────────────────────────────────
+from eval.questions import eval_questions
+from agent.graph import run_agent
+from agent.state import AgentState
+
+def _init_test_dir():
+    os.makedirs("eval", exist_ok=True)
+    i = 1
+    while os.path.exists(os.path.join("eval", f"test_{i}")):
+        i += 1
+    d = os.path.join("eval", f"test_{i}")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+TEST_DIR = _init_test_dir()
+
+
+# ── State factory ──────────────────────────────────────────────────────────────
+def get_fresh_state(retrieval_config: str = "hybrid_reranker") -> AgentState:
     return {
         "messages": [],
         "semantic_memory": [],
@@ -30,41 +43,51 @@ def get_fresh_state() -> AgentState:
         "current_query_id": "",
         "clarify_count": 0,
         "confidence": "",
-        "agent_action": ""
+        "agent_action": "",
+        "retrieval_config": retrieval_config,
     }
 
 
+# ── Scoring ────────────────────────────────────────────────────────────────────
 def score_response(question: dict, actual_response: str, actual_action: str) -> dict:
     expected_action = question["expected_action"]
-    action_correct = actual_action == expected_action
-    
-    prompt = f"""Given this pass criteria: {question['pass_criteria']}
-And this actual answer: {actual_response}
-Did the answer meet the criteria? 
-Return JSON only: {{"pass": true, "reason": "one sentence"}}"""
 
+    # Normalise tool_call → tool
+    resolved_action = actual_action
+    if actual_action == "tool_call" and expected_action == "tool":
+        resolved_action = "tool"
+
+    action_correct = resolved_action == expected_action
+
+    # LLM-as-judge for answer quality
+    prompt = (
+        "You are an evaluator. Score this answer strictly.\n\n"
+        f"Question: {question['question']}\n"
+        f"Pass criteria: {question['pass_criteria']}\n"
+        f"Actual answer: {actual_response}\n\n"
+        "Does the answer meet the pass criteria?\n"
+        'Return ONLY valid JSON, no markdown, no explanation:\n'
+        '{"pass": true, "reason": "one sentence"}'
+    )
+
+    answer_correct = False
+    reason = "No reason provided"
     try:
-        response = llm.invoke(prompt)
-        content = response.content.strip()
-        # Clean up Markdown JSON blocks if present
-        if content.startswith("```json"):
-            content = content[7:-3].strip()
-        elif content.startswith("```"):
-            content = content[3:-3].strip()
-            
-        result_json = json.loads(content)
-        answer_correct = result_json.get("pass", False)
-        reason = result_json.get("reason", "No reason provided")
+        resp = llm.invoke(prompt)
+        content = resp.content.strip()
+        # Strip markdown code fences if present
+        if content.startswith("```"):
+            content = content.split("```")[1]
+            if content.startswith("json"):
+                content = content[4:]
+            content = content.strip()
+        parsed = json.loads(content)
+        answer_correct = bool(parsed.get("pass", False))
+        reason = parsed.get("reason", "No reason provided")
     except Exception as e:
-        print(f"Scoring error for {question['id']}: {e}")
-        answer_correct = False
-        reason = f"Scoring exception: {e}"
+        reason = f"Scoring error: {e}"
 
-    score = 0
-    if action_correct:
-        score += 1
-    if answer_correct:
-        score += 1
+    score = (1 if action_correct else 0) + (1 if answer_correct else 0)
 
     return {
         "id": question["id"],
@@ -75,56 +98,44 @@ Return JSON only: {{"pass": true, "reason": "one sentence"}}"""
         "action_correct": action_correct,
         "answer_correct": answer_correct,
         "score": score,
-        "notes": reason
+        "answer_preview": actual_response[:200],
+        "notes": reason,
     }
 
 
-def run_eval(config: str = "hybrid_reranker") -> int:
-    print(f"\nStarting evaluation suite with config: {config}")
-    
-    # Monkey-patch retrieve to force the desired config
-    def patched_retrieve(query, config="ignored"):
-        return original_retrieve(query, config=config) # Use the outer 'config' variable! Wait, this has a bug if I use the same name.
-    
-    # Let's write the monkey patch cleanly
-    def _forced_retrieve(query, **kwargs):
-        return original_retrieve(query, config=config)
-        
-    agent.nodes.retrieve = _forced_retrieve
-    
+# ── Single config evaluation ───────────────────────────────────────────────────
+def run_eval(config: str = "hybrid_reranker") -> dict:
+    print(f"\n=== Running eval with config: {config} ===")
+
     results = []
-    saved_states = {}
-    
+    saved_states: dict = {}
+
     for q in eval_questions:
-        print(f"Running {q['id']}...")
-        if q["id"] == "Q4":
-            state = saved_states.get("Q1", get_fresh_state())
-        elif q["id"] == "Q5":
-            state = saved_states.get("Q2", get_fresh_state())
+        # Memory-dependent questions reuse prior state
+        if q["id"] == "Q4" and "Q1" in saved_states:
+            state = copy.deepcopy(saved_states["Q1"])
+            state["retrieval_config"] = config
+        elif q["id"] == "Q5" and "Q2" in saved_states:
+            state = copy.deepcopy(saved_states["Q2"])
+            state["retrieval_config"] = config
         else:
-            state = get_fresh_state()
-            
+            state = get_fresh_state(config)
+
         try:
             response_text, updated_state = run_agent(q["question"], state)
-            
+
             # Save states for dependent questions
             if q["id"] == "Q1":
-                saved_states["Q1"] = updated_state
+                saved_states["Q1"] = copy.deepcopy(updated_state)
             if q["id"] == "Q2":
-                saved_states["Q2"] = updated_state
-                
+                saved_states["Q2"] = copy.deepcopy(updated_state)
+
             actual_action = updated_state.get("agent_action", "")
-            
-            # Treat "tool_call" action interchangeably with "tool" for scoring
-            if actual_action == "tool_call" and q["expected_action"] == "tool":
-                actual_action = "tool"
-                
-            score_data = score_response(q, response_text, actual_action)
-            results.append(score_data)
-            
+            result = score_response(q, response_text, actual_action)
+
         except Exception as e:
-            print(f"Execution failed for {q['id']}: {e}")
-            results.append({
+            print(f"  [ERROR] {q['id']}: {e}")
+            result = {
                 "id": q["id"],
                 "question": q["question"],
                 "category": q["category"],
@@ -133,80 +144,125 @@ def run_eval(config: str = "hybrid_reranker") -> int:
                 "action_correct": False,
                 "answer_correct": False,
                 "score": 0,
-                "notes": f"Execution error: {e}"
-            })
+                "answer_preview": "",
+                "notes": f"Execution error: {e}",
+            }
 
-    # Restore original retrieve
-    agent.nodes.retrieve = original_retrieve
-
-    # Print table
-    print("\nID  | Category    | Expected  | Actual   | Action✓ | Answer✓ | Score")
-    print("-" * 75)
-    for r in results:
-        action_mark = "✅" if r["action_correct"] else "❌"
-        answer_mark = "✅" if r["answer_correct"] else "❌"
-        print(f"{r['id']:<3} | {r['category']:<11} | {r['expected_action']:<9} | {r['actual_action']:<8} | {action_mark:^7} | {answer_mark:^7} | {r['score']}/2")
+        results.append(result)
+        status = "[v]" if result["action_correct"] else "[x]"
+        ans_status = "[v]" if result["answer_correct"] else "[x]"
+        print(
+            f"  {q['id']} [{q['category']}]: "
+            f"action {status}  answer {ans_status}  "
+            f"=> {result['score']}/2"
+        )
         
-    # Print summary
-    total_score = sum(r["score"] for r in results)
-    print(f"\nTotal: {total_score}/20")
-    
-    categories = {"happy_path": [0, 0], "memory": [0, 0], "tool": [0, 0], "clarify": [0, 0], "refuse": [0, 0]}
+        # Pause to avoid rate limits
+        time.sleep(5)
+
+    # ── Summary table ──────────────────────────────────────────────────────────
+    print(f"\nID  | Category    | Expected  | Actual    | Act  | Ans  | Score")
+    print("-" * 70)
+    for r in results:
+        act = "[v]" if r["action_correct"] else "[x]"
+        ans = "[v]" if r["answer_correct"] else "[x]"
+        print(
+            f"{r['id']:<3} | {r['category']:<11} | {r['expected_action']:<9} | "
+            f"{r['actual_action']:<9} | {act:^4} | {ans:^4} | {r['score']}/2"
+        )
+
+    total = sum(r["score"] for r in results)
+    print(f"\nTotal: {total}/20")
+
+    # ── Per-category breakdown ─────────────────────────────────────────────────
+    categories = {
+        "happy_path": [0, 0],
+        "memory":     [0, 0],
+        "tool":       [0, 0],
+        "clarify":    [0, 0],
+        "refuse":     [0, 0],
+    }
     for r in results:
         cat = r["category"]
-        categories[cat][0] += r["score"]
-        categories[cat][1] += 2
-        
-    print("By category: " + ", ".join([f"{k}: {v[0]}/{v[1]}" for k, v in categories.items()]))
-    
-    # Save results
-    os.makedirs("eval", exist_ok=True)
+        if cat in categories:
+            categories[cat][0] += r["score"]
+            categories[cat][1] += 2
+
+    print("By category:")
+    for cat, (scored, possible) in categories.items():
+        print(f"  {cat:<11}: {scored}/{possible}")
+
+    # ── Save per-config results ────────────────────────────────────────────────
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filepath = f"eval/results_{config}_{timestamp}.json"
-    with open(filepath, "w") as f:
-        json.dump(results, f, indent=2)
+    filepath = os.path.join(TEST_DIR, f"results_{config}_{timestamp}.json")
+    with open(filepath, "w", encoding="utf-8") as f:
+        json.dump(results, f, indent=2, ensure_ascii=False)
     print(f"Results saved to {filepath}")
-    
-    return total_score
+
+    return {"config": config, "total": total, "max": 20, "results": results}
 
 
+# ── Ablation study ─────────────────────────────────────────────────────────────
 def run_ablation():
-    print("Starting Ablation Study for Retrieval Configs")
-    
     configs = ["dense_only", "hybrid", "hybrid_reranker"]
-    scores = {}
-    
+    all_results = {}
+
     for config in configs:
-        score = run_eval(config)
-        scores[config] = score
-        
-    print("\n=== FINAL ABLATION COMPARISON ===")
-    print(f"{'Config':<20} | {'Score':<6} | Notes")
+        result = run_eval(config)
+        all_results[config] = result
+        # Extra pause between configs
+        print("Cooling down between configs (15s)...")
+        time.sleep(10)
+
+    # ── Final comparison table ─────────────────────────────────────────────────
+    print("\n=== ABLATION RESULTS ===")
+    print(f"{'Config':<20} | {'Score':<6} | vs baseline")
     print("-" * 50)
-    
-    dense_score = scores.get("dense_only", 0)
-    hybrid_score = scores.get("hybrid", 0)
-    hybrid_reranker_score = scores.get("hybrid_reranker", 0)
-    
-    print(f"{'dense_only':<20} | {dense_score:<2}/20 | baseline")
-    
-    diff_hybrid = hybrid_score - dense_score
-    sign_h = "+" if diff_hybrid >= 0 else ""
-    print(f"{'hybrid':<20} | {hybrid_score:<2}/20 | {sign_h}{diff_hybrid} from dense_only")
-    
-    diff_reranker = hybrid_reranker_score - hybrid_score
-    sign_r = "+" if diff_reranker >= 0 else ""
-    print(f"{'hybrid_reranker':<20} | {hybrid_reranker_score:<2}/20 | {sign_r}{diff_reranker} from hybrid, SELECTED")
-    
-    os.makedirs("eval", exist_ok=True)
-    ablation_filepath = "eval/ablation_results.json"
-    with open(ablation_filepath, "w") as f:
-        json.dump(scores, f, indent=2)
-    print(f"\nAblation results saved to {ablation_filepath}")
+
+    baseline = all_results["dense_only"]["total"]
+    for config in configs:
+        score = all_results[config]["total"]
+        if config == "dense_only":
+            note = "baseline"
+        elif config == "hybrid_reranker":
+            diff = score - baseline
+            sign = "+" if diff >= 0 else ""
+            note = f"{sign}{diff} (SELECTED)"
+        else:
+            diff = score - baseline
+            sign = "+" if diff >= 0 else ""
+            note = f"{sign}{diff}"
+        print(f"{config:<20} | {score:<2}/20 | {note}")
+
+    # ── Save ablation summary ──────────────────────────────────────────────────
+    best_config = max(all_results, key=lambda c: all_results[c]["total"])
+    improvement = all_results["hybrid_reranker"]["total"] - baseline
+
+    ablation_data = {
+        "timestamp": datetime.now().isoformat(),
+        "configs": {
+            c: {"total": all_results[c]["total"], "max": 20, "results": all_results[c]["results"]}
+            for c in configs
+        },
+        "summary": {
+            "dense_only":                 all_results["dense_only"]["total"],
+            "hybrid":                     all_results["hybrid"]["total"],
+            "hybrid_reranker":            all_results["hybrid_reranker"]["total"],
+            "best_config":                best_config,
+            "improvement_from_baseline":  improvement,
+        },
+    }
+
+    ablation_path = os.path.join(TEST_DIR, "ablation_results.json")
+    with open(ablation_path, "w", encoding="utf-8") as f:
+        json.dump(ablation_data, f, indent=2, ensure_ascii=False)
+    print(f"\nAblation results saved to {ablation_path}")
 
 
+# ── Entry point ────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--ablation":
         run_ablation()
     else:
-        run_eval()
+        cfg = sys.argv[1] if len(sys.argv) > 1 else "hybrid_reranker"
+        run_eval(cfg)

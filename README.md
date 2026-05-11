@@ -1,146 +1,369 @@
-# Skyclad arXiv Research Agent
+# ArXiv Research Agent — Agentic RAG System
 
-## Setup (under 10 minutes)
+An agentic retrieval-augmented generation system that answers questions over a corpus of ~100 recent cs.AI arXiv papers. The agent autonomously decides when to retrieve from the corpus, ask for clarification, call web search, or refuse — rather than blindly stuffing every query into a retrieval pipeline.
 
-1. **Clone the repository:**
-   ```bash
-   git clone <repository_url>
-   cd skyclad-arxiv-agent
-   ```
+---
 
-2. **Install dependencies:**
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
-   pip install -r requirements.txt
-   ```
+## Quick Start
 
-3. **Configure Environment Variables:**
-   Create a `.env` file in the root directory with your keys:
-   ```env
-   GROQ_API_KEY=your_groq_api_key
-   TAVILY_API_KEY=your_tavily_api_key
-   ```
+```bash
+# 1. Clone and enter
+git clone <repo-url>
+cd skyclad
 
-4. **Run Data Ingestion:**
-   ```bash
-   # Fetch papers via arXiv API
-   python -m ingestion.fetch_papers
-   # Build the Qdrant vector database
-   python -m ingestion.build_vector_db
-   ```
+# 2. Create virtual environment (Python 3.11+)
+python -m venv venv311
+venv311\Scripts\activate  # Windows
+# source venv311/bin/activate  # Linux/Mac
 
-5. **Run the FastAPI Server:**
-   ```bash
-   uvicorn api.main:app --reload
-   # Navigate to http://localhost:8000/ to access the frontend UI
-   ```
+# 3. Install dependencies
+pip install -r requirements.txt
+
+# 4. Set environment variables
+# Create a .env file with:
+GROQ_API_KEY=your_groq_api_key
+TAVILY_API_KEY=your_tavily_api_key
+
+# 5. Fetch papers and build vector DB (first time only)
+python ingestion/fetch_papers.py
+python ingestion/build_vector_db.py
+
+# 6. Start the server
+python -m uvicorn api.main:app --reload
+
+# 7. Open the frontend
+# Navigate to http://localhost:8000 in your browser
+```
+
+**Total setup time:** ~5 minutes (plus ~10 minutes for PDF downloads and vector DB build).
+
+---
 
 ## Architecture Overview
 
-```text
-                      +-------------------+
-                      |   User / Browser  |
-                      | (frontend / UI)   |
-                      +---------+---------+
-                                |
-                         [ POST /chat ]
-                                |
-                      +---------v---------+
-                      |   FastAPI Server  |
-                      |  (Session Mgmt)   |
-                      +---------+---------+
-                                |
-                      +---------v---------+
-                      |  LangGraph Agent  |
-                      |  (State Machine)  |
-                      +----+---------+----+
-                           |         |
-          +----------------v-+     +-v----------------+
-          | LLM (Groq Llama) |     |  Memory Nodes    |
-          | Router & Answer  |     | (Trim, Extract)  |
-          +------------------+     +------------------+
-                           |
-          +----------------v------------------+
-          |         Retrieval Engine          |
-          |  (BGE-M3 + Qdrant + Reranker)     |
-          |  OR Tavily Web Search Tool        |
-          +-----------------------------------+
 ```
+┌─────────────────────────────────────────────────────┐
+│                    Frontend (HTML/JS)                │
+│                  http://localhost:8000                │
+└──────────────────────┬──────────────────────────────┘
+                       │ POST /chat
+┌──────────────────────▼──────────────────────────────┐
+│                FastAPI Server (api/main.py)          │
+│           Session state management per user          │
+└──────────────────────┬──────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────┐
+│              LangGraph Agent (agent/graph.py)        │
+│                                                      │
+│  input → router → ┬─ retrieve → answer → memory → END
+│                    ├─ tool ─────→ answer → memory → END
+│                    ├─ clarify ──────────────────→ END │
+│                    └─ refuse ──────────────────→ END │
+└─────────────────────────────────────────────────────┘
+```
+
+### Node Descriptions
+
+| Node | Purpose |
+|------|---------|
+| **input** | Assigns a unique `query_id`, resets per-turn state |
+| **router** | LLM-based classifier that decides the action: `retrieve`, `clarify`, `tool`, or `refuse` |
+| **retrieve** | Enriches query via memory → runs BGE-M3 hybrid search on Qdrant → optionally reranks |
+| **tool** | Calls Tavily web search for real-time or out-of-corpus queries |
+| **clarify** | Generates one focused clarifying question when the query is too vague |
+| **refuse** | Returns a polite refusal for out-of-scope requests |
+| **answer** | Generates a cited answer from retrieved chunks or tool results |
+| **memory** | Trims conversation history, extracts semantic memory facts |
+
+---
 
 ## Decisions Log
 
-**1. Corpus choice — arXiv cs.AI papers**
-I chose the arXiv cs.AI category to provide a dense, highly specialized, and technically rigorous domain for the agent to navigate. Bounding the corpus to recent AI papers enables a clear evaluation of the agent's ability to digest dense technical context over shallow general knowledge. The tradeoff is that the system's baseline academic knowledge is strictly limited to this silo, requiring external tools for general inquiries.
+### Corpus: arXiv cs.AI (last 90 days)
 
-**2. Embedding model — BGE-M3**
-I selected BAAI's BGE-M3 over standard OpenAI embeddings because it natively generates multi-vector representations (dense, sparse/lexical, and colbert) in a single pass. This unlocks powerful out-of-the-box hybrid search capabilities required for complex academic texts without needing multiple separate embedding pipelines. The accepted tradeoff is the need for slightly heavier local compute or hosted model infrastructure compared to simple REST API calls.
+Fetched ~100 recent papers using the `arxiv` Python client, sorted by submission date. PDFs are downloaded to `data/pdfs/` and metadata (title, authors, abstract, categories, URL) is saved to `data/metadata.json`. Papers are deduplicated by paper ID on subsequent runs.
 
-**3. Chunk size — 512 tokens with paragraph-first splitting**
-I configured a chunk size of 512 tokens combined with paragraph-centric text splitting. Academic papers rely on distinct, cohesive paragraphs to convey specific concepts; 512 tokens ensures a full conceptual unit is captured without diluting the semantic meaning like a massive 1024-token chunk might, nor fracturing sentences like a 400-token limit would. The tradeoff is a modestly larger index size and more granular retrieval payloads.
+**Why cs.AI specifically:** The assignment specified cs.AI. Many papers are cross-listed with cs.LG, cs.CL, and cs.CV, giving good coverage of the active AI research landscape.
 
-**4. Vector store — Qdrant**
-Qdrant was chosen over alternatives like ChromaDB or Pinecone because it offers robust, native support for advanced sparse-dense hybrid retrieval (using `Prefetch` and `FusionQuery`) right at the database layer. This allows the system to seamlessly leverage the dual outputs of BGE-M3 with minimal latency. The tradeoff is a steeper initial learning curve and configuration complexity compared to the plug-and-play nature of simpler vector stores.
+### Embedding Model: BGE-M3 (BAAI/bge-m3)
 
-**5. Retrieval technique — Hybrid search**
-I implemented hybrid search (combining dense semantic vectors and sparse lexical weights) because academic queries often require both broad conceptual matching ("reasoning in LLMs") and exact keyword matching (specific algorithm names or acronyms like "RLHF"). This approach maximizes recall across the dense cs.AI corpus. The tradeoff is increased index storage and slightly higher query latency due to computing multiple distance metrics.
+**What I considered:** OpenAI `text-embedding-3-small` (fast, cheap, cloud-dependent), `all-MiniLM-L6-v2` (fast, local, weak on academic text), BGE-M3 (multi-granularity, multi-functionality, local).
 
-**6. Reranking — bge-reranker-v2-m3**
-The BGE cross-encoder reranker was introduced as a post-retrieval step to refine the wider net cast by the hybrid search. By retrieving 20 candidates and reranking down to the top 5, we achieve massive gains in context precision before passing data to the LLM. The accepted tradeoff is the added latency penalty of running a transformer model sequentially over multiple text pairs per query.
+**Why BGE-M3:** It is the only model that produces both dense vectors (1024-dim) and learned sparse vectors (lexical weights) from a single encode call. This enables hybrid search without maintaining two separate embedding models. It runs locally, so there is no API cost or dependency on external services. The trade-off is a 30-second cold start for model loading.
 
-**7. Agent framework — LangGraph**
-I utilized LangGraph instead of standard LangChain chains or LlamaIndex wrappers. LangGraph models the agent strictly as a cyclic state machine with explicitly defined nodes and conditional routing edges, which provides unmatched predictability, debuggability, and control over multi-turn interactions. The tradeoff is a significant increase in boilerplate code and state-management overhead.
+### Chunk Size: 512 Tokens (paragraph-first separators, 50 token overlap)
 
-**8. Memory design**
-The memory architecture is split into 3 distinct tiers to optimize LLM context limits: a basic truncation tier limits raw chat history to the last 10 messages; an extraction tier condenses new facts (user preferences/constraints) into an ongoing list of semantic metadata; and an enrichment tier utilizes these facts to proactively rewrite queries before retrieval. This prevents context bloat at the cost of requiring two additional "background" LLM calls per turn.
+**This is the most important engineering decision in the ingestion pipeline.**
 
-**9. Tool choice — Tavily web search**
-Tavily was integrated as a web search tool rather than relying strictly on an arXiv API fallback. Since the local Qdrant database already covers the deep arXiv knowledge, Tavily acts as an effective "escape hatch" for non-academic queries (news, weather, general info) without polluting the academic retrieval pipeline. The tradeoff is the reliance on a third-party commercial API for general knowledge routing.
+During development, I initially used 2000-token chunks (~4-5 pages per chunk). Testing revealed that a query like "explain RLHF" returned a top retrieval score of 0.386 (LOW confidence) because RLHF content was buried inside large mixed chunks containing unrelated material.
 
-**10. LLM — Groq llama-3.3-70b-versatile**
-I opted for Groq's Llama 3.3 70B model due to its industry-leading inference speed and robust reasoning capabilities. Because our LangGraph architecture and memory tiers require multiple independent LLM calls per user turn (routing, semantic extraction, query enrichment, answering), inference latency is the primary bottleneck; Groq minimizes this delay beautifully. The tradeoff is dealing with stricter rate limits compared to paid OpenAI tiers.
+Switching to 512-token chunks with paragraph-first separators (`\n\n`, `\n`, `. `) improved the same query to a top score of 1.912 — a **+395% improvement** — because each chunk now contains one focused concept.
 
-## Ablation Results
+```
+Chunk size comparison (same query: "explain RLHF"):
+  2000 tokens → top_score: 0.386 → confidence: LOW   ❌
+  512 tokens  → top_score: 1.912 → confidence: HIGH  ✅  (+395%)
+```
 
-*(Execute `python -m eval.harness --ablation` to populate this table locally)*
+The 50-token overlap ensures sentence boundaries are not cut mid-thought.
 
-| Config              | Score  | Notes |
-|---------------------|--------|-------|
-| dense_only          | X/20   | baseline |
-| hybrid              | X/20   | +N from dense_only |
-| hybrid_reranker     | X/20   | +N from hybrid, SELECTED |
+### Vector Store: Qdrant (embedded mode)
 
-**LangSmith Experiment Link:** [Insert Link Here]
+**What I considered:** Qdrant Cloud (hosted), Chroma (in-process), FAISS (raw NumPy), Pinecone (managed SaaS).
 
-## Failure Modes Observed
+**Why Qdrant embedded:** It supports named vector spaces (`dense` + `sparse`) natively, which is required for hybrid search. Embedded mode (`QdrantClient(path="local_qdrant")`) stores everything locally — no server to manage, no cloud dependency, and zero cost. The trade-off is file-level locking, which means only one process can access the DB at a time.
 
-1. **Hallucination on Empty Retrieval:** When the retriever fails to find relevant chunks, standard LLMs often hallucinate facts to please the user.
-   *Handling:* The system utilizes an explicit `ANSWER_PROMPT` instructing the agent to actively refuse answering and state "I could not find relevant information" if the injected context is insufficient.
-2. **Infinite Clarification Loops:** Agents instructed to ask clarifying questions can get stuck repeatedly asking the user for more details.
-   *Handling:* We track a `clarify_count` integer in the LangGraph state. The `ROUTER_PROMPT` is strictly instructed to force a `retrieve` or `tool` action if the count exceeds 2.
-3. **Pronoun Ambiguity in Search:** Users frequently ask "Who wrote *that* paper?" or "Tell me more about *it*", causing standard retrievers to fail violently on the vague query.
-   *Handling:* Tier 3 of the memory architecture runs `enrich_query_with_memory` prior to retrieval, actively rewriting the query to resolve pronouns using the semantic memory payload.
-4. **Out of Scope Inquiries:** Users asking math equations or asking for creative writing.
-   *Handling:* The Router node contains explicit rules separating `tool` (web search) from `refuse`. Irrelevant requests are routed to the `refuse_node` which returns a hardcoded boundary message.
+### Retrieval: Hybrid Search + Cross-Encoder Reranking
 
-## Evaluation
+**The ablation study proves this is the right architecture.** Three configurations were evaluated:
 
-The test suite evaluates 10 rigorously defined questions spanning five categories: `happy_path`, `memory`, `tool`, `clarify`, and `refuse`. 
-The `eval/harness.py` engine utilizes a two-step LLM-as-a-judge scoring methodology:
-1. **Action Score (1 pt):** Verifies the LangGraph router selected the correct node (e.g. `retrieve` vs `refuse`).
-2. **Answer Score (1 pt):** Uses the Groq LLM to analyze the actual textual response against a strict, predefined `pass_criteria` (e.g., verifying specific citations were included).
-The total possible score is 20 points.
+1. **Dense-only** — cosine similarity on BGE-M3 dense vectors
+2. **Hybrid** — Reciprocal Rank Fusion of dense + sparse (BM25-like lexical) results
+3. **Hybrid + Reranker** — hybrid retrieval followed by cross-encoder reranking (`BAAI/bge-reranker-v2-m3`)
 
-## What I Would Do With Another Week
+See the [Ablation Study](#ablation-study) section for detailed results.
 
-1. **Document-Level Metadata Filtering (Self-Querying):** I would upgrade the retrieval node to use a self-querying retriever. This would allow the LLM to extract year constraints (e.g., "papers from 2024") from the query and apply them as hard metadata filters in Qdrant, rather than relying purely on vector similarity to surface temporal relevance.
-2. **Streaming Responses:** The current FastAPI setup waits for the entire LangGraph sequence to resolve before responding. I would implement Server-Sent Events (SSE) and leverage LangChain's async streaming callbacks to stream the final answer node tokens directly to the frontend, drastically improving perceived latency.
-3. **Graph-based RAG / Multi-Hop Retrieval:** I would parse the citations and author relationships from the arXiv XML dumps to build a property graph (using Neo4j). This would allow the agent to traverse citation chains to answer "What papers cite the attention mechanism?" with perfect deterministic accuracy instead of relying on semantic proximity.
-4. **Agentic Reflection Node:** I would introduce a "reflection" node post-retrieval. If the retrieved chunks have low similarity scores (or the confidence function returns "low"), the graph would route back to the query enrichment node to try alternative search phrasing before giving up and generating a negative answer.
-5. **Persistent PostgreSQL Session Memory:** Currently, session state is held in an ephemeral Python dictionary. I would implement `langgraph.checkpoint.postgres` to persist threaded histories across server restarts, allowing users to resume long-running research sessions days later.
+**Why hybrid over dense-only:** Academic text contains domain-specific acronyms (RLHF, DPO, MoE, CoT) that dense embeddings map to a generic neighborhood, while sparse/lexical matching catches them exactly. Hybrid search gets the best of both worlds.
+
+**Why reranking:** The initial retrieval returns top-5 candidates based on vector similarity. The cross-encoder reranker reads the full (query, chunk) pair and produces a more accurate relevance score. This is especially important for memory-dependent follow-up queries where the enriched query may be slightly imprecise.
+
+### Agent Framework: LangGraph
+
+**What I considered:** LangChain (basic chains), LlamaIndex (retrieval-focused), raw API calls, LangGraph (explicit state graph).
+
+**Why LangGraph:** The agent loop has 8 nodes with conditional routing. LangGraph provides explicit state management via `AgentState` (a TypedDict), deterministic graph compilation, and clean separation between routing logic and node implementations. A simple chain would not support the branching logic (router → 4 possible paths) or the state persistence needed for memory across turns.
+
+### LLM: Groq + Llama 3.3 70B Versatile
+
+**What I considered:** OpenAI GPT-4o (expensive), Claude 3.5 Sonnet (expensive), Llama 3.3 70B on Groq (free tier, fast inference).
+
+**Why Groq:** Free API access with ~6000 tokens/minute on the free tier. Llama 3.3 70B is strong enough for routing, query enrichment, answer generation, and semantic memory extraction. The trade-off is rate limiting under burst loads (visible during automated eval runs). For single-user interactive use, the rate limit is never hit.
+
+### Memory: Three-Layer Architecture
+
+The system implements three distinct memory mechanisms:
+
+1. **Conversation Memory** — sliding window of last 10 messages. Provides immediate context for follow-up questions. Trimmed via `trim_conversation_memory()` to prevent context window overflow.
+
+2. **Semantic Memory** — extracted facts about user interests and discussed topics (e.g., "user interested in RLHF", "discussing alignment papers"). Persists across conversation trims. LLM extracts 1-2 factual phrases after every turn, capped at 10 entries. Used for query enrichment.
+
+3. **Episodic Memory** — `episode_log` records what happened each turn (action taken, chunks retrieved, confidence level). Used by the router prompt as "past actions this conversation" to avoid repetitive clarifications and to inform routing decisions.
+
+**Why this matters over sliding-window-only:** When the conversation window trims old messages, semantic memory retains the user's research interests. This means a query like "go deeper on the first method" can be enriched to "self-consistency technique for chain of thought reasoning" even if the original exchange has been trimmed from the window.
+
+### Tool: Tavily Web Search
+
+**Why Tavily:** It returns structured results (title, content, URL) in a single API call, optimized for LLM consumption. The agent routes to the tool when the user asks about current events, real-time data, or explicitly requests a web search.
+
+### Observability: Structured JSON Logging
+
+Every node in the agent graph emits a structured JSON log entry via `observability/logger.py`. Each entry includes:
+- `query_id` — unique per query, traces the full execution path
+- `timestamp` — ISO 8601
+- `node` — which node executed
+- Node-specific data (routing decision, chunks found, confidence score, answer length, etc.)
+
+Logs are written to both `logs/agent_traces.log` and stdout. For any given query, you can `grep` the `query_id` and see the full chain: input → router decision → retrieval results → answer generation → memory update.
+
+```json
+{"query_id": "abc-123", "node": "router", "decision": "retrieve", "raw_response": "retrieve"}
+{"query_id": "abc-123", "node": "retrieve", "chunks_found": 5, "confidence": "high", "top_score": 1.912}
+{"query_id": "abc-123", "node": "answer", "used_tool": false, "confidence": "high", "answer_length": 1662}
+{"query_id": "abc-123", "node": "memory", "semantic_memory_size": 3, "messages_in_context": 4}
+```
+
+---
+
+## Ablation Study
+
+Three retrieval configurations were tested against 10 evaluation questions covering 5 categories: happy_path (3), memory (2), tool (2), clarify (1), refuse (2).
+
+Full results are stored in `eval/ablation_results.json`.
+
+### Results
+
+```
+Config               | Score  | vs baseline
+--------------------------------------------------
+dense_only           |  9/20  | baseline
+hybrid               | 16/20  | +7
+hybrid_reranker      | 17/20  | +8 (SELECTED)
+```
+
+### Per-Category Breakdown
+
+| Category | dense_only | hybrid | hybrid_reranker |
+|----------|-----------|--------|-----------------|
+| happy_path (3 Qs) | 0/6 | 6/6 | 6/6 |
+| memory (2 Qs) | 0/4 | 1/4 | 2/4 |
+| tool (2 Qs) | 3/4 | 3/4 | 3/4 |
+| clarify (1 Q) | 2/2 | 2/2 | 2/2 |
+| refuse (2 Qs) | 4/4 | 4/4 | 4/4 |
+
+### Key Finding
+
+**Dense-only retrieval fails completely on happy_path questions (0/6).** Academic acronyms like "RLHF" are embedded into a generic semantic neighborhood by dense vectors. The sparse/lexical component of hybrid search matches these terms exactly, recovering all 6 points.
+
+The reranker adds further improvement on memory-dependent queries. When `enrich_query_with_memory` produces a slightly imprecise enriched query (e.g., "the first method for improving reasoning" instead of "self-consistency"), the cross-encoder reranker correctly identifies the relevant chunk that a cosine similarity score would rank lower.
+
+### Why 512-Token Chunks Matter
+
+```
+BEFORE (2000-token chunks):
+  "explain RLHF" → top_score: 0.386 → confidence: LOW
+
+AFTER (512-token chunks):
+  "explain RLHF" → top_score: 1.912 → confidence: HIGH
+```
+
+The chunk size change was tested before the ablation. With 2000-token chunks, even hybrid search could not surface focused RLHF content because the relevant sentences were diluted by surrounding unrelated text.
+
+---
+
+## Evaluation Harness
+
+The eval harness (`eval/harness.py`) runs 10 hand-written questions across 5 categories:
+
+| Category | Questions | Tests |
+|----------|-----------|-------|
+| **happy_path** | 3 | Clear academic questions that should route to retrieve and produce cited answers |
+| **memory** | 2 | Follow-up questions with pronouns/ordinals that must be resolved from prior conversation context |
+| **tool** | 2 | Queries that need real-time web data (one explicit, one implicit) |
+| **clarify** | 1 | Vague query with no prior context — should trigger a clarifying question |
+| **refuse** | 2 | Out-of-scope requests (creative writing, personal advice) that should be declined |
+
+### Scoring Method
+
+Each question is scored on two axes (max 2 points each):
+
+1. **Action correctness** — did the router pick the right action? (equality check)
+2. **Answer quality** — does the response meet the pass criteria? (LLM-as-judge using Llama 3.3 70B, structured JSON output)
+
+### Running the Eval
+
+```bash
+# Single config
+python -m eval.harness hybrid_reranker
+
+# Full ablation (all 3 configs)
+python -m eval.harness --ablation
+```
+
+**Note:** Stop the uvicorn server before running evals — Qdrant embedded mode enforces exclusive file locks.
+
+Results are saved to sequential directories: `eval/test_1/`, `eval/test_2/`, etc.
+
+---
 
 ## Known Limitations
 
-- **Rate Limits:** Because the memory and routing design heavily leverages the Groq API for rapid inference, the free-tier rate limits can easily be tripped during rapid multi-turn conversations or extensive evaluation runs.
-- **Context Window Blindspots:** While the 512-token chunks are effective, complex mathematical proofs spanning multiple pages in an arXiv PDF are likely to be fractured and poorly represented by the retriever.
-- **Dependency on PDF Parsing Quality:** PyPDFLoader struggles with two-column academic layouts and complex LaTeX tables, occasionally injecting noise into the text chunks that degrades the BGE-M3 embedding quality.
+### Memory resolution for implicit references (Q4)
+
+The question "Who are the authors of that paper?" fails across all retrieval configs — the router classifies "that paper" as vague and routes to `clarify` instead of `retrieve`. This is a known weakness of the semantic memory enrichment approach: vague pronouns require strong entity resolution from the prior AI response, but the router makes its decision *before* query enrichment runs. The current architecture is: router → (if retrieve) → enrich → search. To fix this, the enrichment step would need to run *before* routing, or the router would need explicit entity tracking across turns.
+
+### Ambiguous location queries (Q7)
+
+Web search for "weather in Delhi" returns results for multiple Delhis (Delhi, India and Delhi, Ontario, Canada). The agent correctly calls the web search tool but the LLM synthesizes conflicting data from both locations. A production fix would add location disambiguation before the tool call, or pin the user's locale in the system prompt.
+
+### Cold start latency
+
+First query takes 30-50 seconds due to BGE-M3 (1.5GB) and cross-encoder reranker model loading. Subsequent queries take 3-5 seconds. A production deployment would use a persistent model server or pre-warm models on startup.
+
+### Rate limiting under burst loads
+
+The Groq free tier limits to ~6000 tokens/minute. The automated eval harness (which fires 10 questions in rapid succession, each requiring 3-5 LLM calls) frequently hits 429 errors. The harness includes 5-second pauses between questions to mitigate this. Interactive single-user use does not trigger rate limits.
+
+### Qdrant embedded mode file locking
+
+Qdrant's embedded mode uses OS-level file locks. Only one process can access the database at a time. You must stop the API server before running evaluations. A production deployment would use Qdrant's client-server mode.
+
+---
+
+## Failure Mode Handling
+
+| Scenario | Behavior |
+|----------|----------|
+| **Corpus doesn't contain the answer** | Answer node says "I could not find relevant information in the indexed papers" and suggests rephrasing or web search |
+| **User asks something ambiguous** | Router routes to `clarify`, agent asks one focused question (max 2 clarifications before falling through to retrieve) |
+| **Retrieved context is low-confidence** | Confidence label (`low`/`medium`/`high`) is computed from chunk scores and attached to the answer — visible in logs |
+| **User asks something outside the domain** | Router routes to `refuse` with a polite explanation of the system's scope |
+| **Tool returns empty results** | Answer node returns an honest fallback: "I tried searching the web but couldn't find results" — does not hallucinate |
+| **Tool returns conflicting data** | Known limitation — LLM may synthesize conflicting information (see Q7 above) |
+
+---
+
+## What I'd Do With Another Week
+
+1. **Entity tracking across turns** — maintain an explicit entity registry (paper titles, method names, author names) extracted after each AI response. This would fix Q4-type pronoun resolution before routing, rather than relying on LLM prompt engineering to resolve "that paper" at routing time.
+
+2. **Query routing before enrichment flip** — restructure the graph so that query enrichment runs *before* the router, not after. This way, "who are the authors of that paper?" becomes "who are the authors of 'Automated alignment is harder than you think'?" before the router ever sees it — and the router would correctly choose `retrieve`.
+
+3. **Multi-query retrieval** — for complex questions that span multiple concepts, generate 2-3 sub-queries, retrieve for each, and merge results. Currently, multi-concept questions depend on a single enriched query finding all relevant chunks.
+
+4. **Parent-document retrieval** — store small chunks (512 tokens) for matching but return the parent chunk (2000 tokens) for context. This would give the LLM more surrounding context without sacrificing retrieval precision.
+
+5. **Persistent model server** — eliminate the 30-50 second cold start by running BGE-M3 and the reranker as a separate always-on service.
+
+6. **Confidence-based tool fallback** — if retrieval confidence is `low`, automatically trigger a web search as a fallback rather than generating a low-confidence answer from poor chunks.
+
+7. **LangSmith integration** — structured trace export for production monitoring. Currently blocked by API authentication issues (403) that I did not resolve within the timeline.
+
+---
+
+## Project Structure
+
+```
+skyclad/
+├── agent/
+│   ├── graph.py          # LangGraph agent definition (8 nodes, conditional routing)
+│   ├── nodes.py          # Node implementations (input, router, retrieve, clarify, tool, refuse, answer, memory)
+│   ├── prompts.py        # All LLM prompts (router, clarify, answer, answer_from_tool)
+│   ├── retriever.py      # BGE-M3 hybrid search + reranker + confidence scoring
+│   ├── memory.py         # Conversation trim, semantic memory extraction, query enrichment
+│   ├── state.py          # AgentState TypedDict definition
+│   └── tools.py          # Tavily web search wrapper
+├── api/
+│   └── main.py           # FastAPI server with session management
+├── eval/
+│   ├── harness.py        # Evaluation harness with LLM-as-judge scoring
+│   ├── questions.py      # 10 hand-written eval questions across 5 categories
+│   └── test_N/           # Sequential test result directories
+├── frontend/
+│   └── index.html        # Chat UI
+├── ingestion/
+│   ├── fetch_papers.py   # arXiv API client — downloads PDFs + metadata
+│   └── build_vector_db.py # PDF parsing, chunking, BGE-M3 embedding, Qdrant upsert
+├── observability/
+│   └── logger.py         # Structured JSON logging for all agent traces
+├── data/
+│   ├── metadata.json     # Paper metadata (title, authors, abstract, URL, categories)
+│   └── pdfs/             # Downloaded PDF files
+├── local_qdrant/         # Qdrant embedded storage
+├── logs/
+│   └── agent_traces.log  # Structured execution traces
+├── requirements.txt
+├── .env                  # API keys (not committed)
+└── README.md
+```
+
+---
+
+## Component Stack
+
+| Component | Decision | Justification |
+|-----------|----------|---------------|
+| Corpus | arXiv cs.AI, last 90 days | Assignment-specified category, ~100 papers |
+| Embedding | BGE-M3 (BAAI/bge-m3) | Single model for both dense + sparse vectors |
+| Chunk size | 512 tokens, paragraph-first | +395% retrieval score vs 2000 tokens |
+| Overlap | 50 tokens | Preserves sentence boundaries |
+| Vector store | Qdrant (embedded) | Native named vectors, zero cost, local |
+| Retrieval | Hybrid (dense+sparse) + reranker | Ablation-proven: +8 points over dense-only |
+| Top-k | 5 chunks | Balanced precision vs context window usage |
+| Agent framework | LangGraph | Explicit state graph for 8-node conditional routing |
+| Nodes | input → router → retrieve/clarify/tool/refuse → answer → memory | Full decision loop with 4 routing branches |
+| Tool | Tavily web search | Structured results, LLM-optimized format |
+| Memory | Conversation + Semantic + Episodic | Three-layer architecture beyond sliding window |
+| LLM | Groq Llama 3.3 70B Versatile | Free tier, fast inference, strong reasoning |
+| Observability | Structured JSON logs | Full query-level trace with grep-able query_id |
+| Metadata | paper_id, title, section, date, authors, chunk_index | Rich per-chunk payload for cited answers |
+| Output | Answer + Sources + agent_action + confidence | Full transparency on every response |

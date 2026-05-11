@@ -77,7 +77,8 @@ def retrieve_node(state: AgentState) -> AgentState:
     
     enriched = enrich_query_with_memory(query, state.get("semantic_memory", []), state.get("messages", []))
     
-    chunks, confidence = retrieve(enriched, config="hybrid_reranker")
+    retrieval_config = state.get("retrieval_config", "hybrid_reranker")
+    chunks, confidence = retrieve(enriched, config=retrieval_config)
     
     state["retrieved_chunks"] = chunks
     state["confidence"] = confidence
@@ -205,65 +206,92 @@ def answer_node(state: AgentState) -> AgentState:
     # The user question is the second to last message if an answer/refusal wasn't appended
     # Since answer_node generates the answer, the last message is still the human message
     question = state["messages"][-1].content if state.get("messages") else ""
-    
+
     history_msgs = state.get("messages", [])
     conversation_history = "\n".join([f"{getattr(m, 'type', 'Unknown')}: {m.content}" for m in history_msgs])
-    
+
     semantic_memory = state.get("semantic_memory", [])
     semantic_memory_str = ", ".join(semantic_memory) if semantic_memory else "none"
-    
+
     tool_results = state.get("tool_results", [])
     retrieved_chunks = state.get("retrieved_chunks", [])
-    
-    if tool_results:
+
+    # FIX: Use agent_action to detect if tool was called THIS turn only.
+    # episode_log scans the ENTIRE session history and causes cross-turn contamination.
+    # agent_action is set fresh by router_node for every single turn — no bleed-over possible.
+    tool_was_called = state.get("agent_action", "") == "tool"
+
+    if tool_was_called and tool_results:
+        # Case 1: Tool was called AND returned results → use tool answer prompt
         context_str = ""
         for i, res in enumerate(tool_results, 1):
             context_str += f"[{i}] {res.get('title', '')}\n{res.get('content', '')}\nURL: {res.get('url', '')}\n\n"
-            
+
         prompt = ANSWER_FROM_TOOL_PROMPT.format(
             question=question,
             tool_results=context_str
         )
+        response = llm.invoke(prompt)
+        answer = response.content.strip()
+
+    elif tool_was_called and not tool_results:
+        # Case 2: Tool was called BUT returned no results → honest fallback, no LLM, no paper chunks
+        answer = (
+            "I tried searching the web for this but couldn't find results. "
+            "Please try rephrasing your question or ask something from the "
+            "cs.AI research corpus."
+        )
+
     else:
+        # Case 3: Tool was NOT called this turn → use retrieval prompt with paper chunks
         context_str = ""
         for i, chunk in enumerate(retrieved_chunks, 1):
-            context_str += f"[{i}] From '{chunk.get('title', '')}' (page {chunk.get('page_number', 'N/A')}):\n{chunk.get('chunk_text', '')}\n\n"
-            
+            context_str += (
+                f"[{i}] Title: '{chunk.get('title', '')}'"
+                f"\n     Paper ID: {chunk.get('paper_id', 'N/A')}"
+                f"\n     URL: {chunk.get('url', 'N/A')}"
+                f"\n     Page: {chunk.get('page_number', 'N/A')}"
+                f"\n     Content: {chunk.get('chunk_text', '')}"
+                f"\n\n"
+            )
+
         prompt = ANSWER_PROMPT.format(
             question=question,
             retrieved_context=context_str,
             conversation_history=conversation_history,
             semantic_memory=semantic_memory_str
         )
-        
-    response = llm.invoke(prompt)
-    answer = response.content.strip()
-    
+        response = llm.invoke(prompt)
+        answer = response.content.strip()
+
     if "messages" not in state:
         state["messages"] = []
     state["messages"].append(AIMessage(content=answer))
-    
+
     turn_idx = len(state["messages"])
     if "episode_log" not in state:
         state["episode_log"] = []
-        
+
     confidence = state.get("confidence", "none")
     state["episode_log"].append({
         "turn": turn_idx,
         "action": "answer",
         "details": {
-            "used_tool": bool(tool_results),
+            "used_tool": tool_was_called,
+            "tool_had_results": bool(tool_results),
             "confidence": confidence
         }
     })
-    
+
     log_trace(query_id, {
         "node": "answer",
-        "used_tool": bool(tool_results),
+        "used_tool": tool_was_called,
+        "tool_had_results": bool(tool_results),
         "confidence": confidence,
         "answer_length": len(answer)
     })
     return state
+
 
 
 def memory_node(state: AgentState) -> AgentState:

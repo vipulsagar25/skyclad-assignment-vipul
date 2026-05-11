@@ -3,6 +3,13 @@ from typing import List, Dict, Any
 from uuid import uuid4
 from dotenv import load_dotenv
 
+# ── LangSmith must be configured BEFORE any langchain imports ─────────────────
+load_dotenv()
+os.environ["LANGCHAIN_TRACING_V2"] = os.getenv("LANGCHAIN_TRACING_V2", "false")
+os.environ["LANGCHAIN_API_KEY"]     = os.getenv("LANGCHAIN_API_KEY", "")
+os.environ["LANGCHAIN_PROJECT"]     = os.getenv("LANGCHAIN_PROJECT", "skyclad-arxiv-agent")
+# ─────────────────────────────────────────────────────────────────────────────
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -12,8 +19,6 @@ from pydantic import BaseModel
 from langchain_core.messages import HumanMessage
 from agent.graph import run_agent
 from agent.state import AgentState
-
-load_dotenv()
 
 # APP SETUP
 app = FastAPI(title="Skyclad arXiv Agent")
@@ -42,7 +47,8 @@ def get_or_create_session(session_id: str) -> AgentState:
         "current_query_id": "",
         "clarify_count": 0,
         "confidence": "",
-        "agent_action": ""
+        "agent_action": "",
+        "retrieval_config": "hybrid_reranker"
     }
     sessions[session_id] = new_state
     return new_state

@@ -8,9 +8,21 @@ from FlagEmbedding import BGEM3FlagModel, FlagReranker
 # Load environment variables
 load_dotenv()
 
-# Global model placeholders for lazy loading
+# Global placeholders for lazy loading
 _bge_m3 = None
 _reranker = None
+_qdrant = None
+
+def get_qdrant():
+    """
+    Lazy-loads the Qdrant embedded client on first use.
+    This prevents a DB lock at import time so the eval harness
+    can import retriever.py while the API server is running.
+    """
+    global _qdrant
+    if _qdrant is None:
+        _qdrant = QdrantClient(path="local_qdrant")
+    return _qdrant
 
 def get_models():
     """
@@ -26,23 +38,33 @@ def get_models():
         _reranker = FlagReranker("BAAI/bge-reranker-v2-m3", use_fp16=True)
     return _bge_m3, _reranker
 
-# Initialize Qdrant Client (local embedded mode)
-qdrant = QdrantClient(path="local_qdrant")
 
-
-def compute_confidence(chunks: List[Dict]) -> str:
+def compute_confidence(chunks: List[Dict], is_reranked: bool = True) -> str:
     """
     Computes confidence score based on the retrieved chunks.
+
+    Uses different thresholds depending on scoring range:
+      - is_reranked=True  → reranker scores (range roughly -5 to +5)
+      - is_reranked=False → cosine similarity scores (range 0 to 1)
     """
     if len(chunks) == 0:
         return "none"
-    
+
     top_score = chunks[0].get("score", 0.0)
-    
-    if len(chunks) >= 3 and top_score >= 0.75:
-        return "high"
-    if len(chunks) >= 2 and top_score >= 0.55:
-        return "medium"
+
+    if is_reranked:
+        # Reranker (bge-reranker-v2-m3) output range: typically -5 to +5
+        if len(chunks) >= 3 and top_score >= 2.5:
+            return "high"
+        if len(chunks) >= 2 and top_score >= 0.5:
+            return "medium"
+    else:
+        # Cosine similarity range: 0 to 1
+        if len(chunks) >= 3 and top_score >= 0.75:
+            return "high"
+        if len(chunks) >= 2 and top_score >= 0.55:
+            return "medium"
+
     return "low"
 
 
@@ -52,17 +74,19 @@ def retrieve(query: str, config: str = "hybrid_reranker") -> Tuple[List[Dict], s
     Returns (chunks, confidence_label).
     """
     bge_m3, reranker = get_models()
-    
+    qdrant = get_qdrant()
+
     if config == "dense_only":
         embeddings = bge_m3.encode(query, return_dense=True)
         # Handle depending on return type
         dense_vec = embeddings["dense_vecs"] if isinstance(embeddings, dict) else embeddings
-        
-        search_result = qdrant.search(
+
+        search_result = qdrant.query_points(
             collection_name="arxiv_papers",
-            query_vector=("dense", dense_vec.tolist()),
+            query=dense_vec.tolist(),
+            using="dense",
             limit=5
-        )
+        ).points
         
         chunks = []
         for point in search_result:
@@ -78,7 +102,7 @@ def retrieve(query: str, config: str = "hybrid_reranker") -> Tuple[List[Dict], s
                 "authors": payload.get("authors", [])
             })
             
-        confidence = compute_confidence(chunks)
+        confidence = compute_confidence(chunks, is_reranked=False)
         return chunks, confidence
 
     # For hybrid and hybrid_reranker
@@ -135,5 +159,5 @@ def retrieve(query: str, config: str = "hybrid_reranker") -> Tuple[List[Dict], s
         # Take top 5
         chunks = chunks[:5]
         
-    confidence = compute_confidence(chunks)
+    confidence = compute_confidence(chunks, is_reranked=(config == "hybrid_reranker"))
     return chunks, confidence

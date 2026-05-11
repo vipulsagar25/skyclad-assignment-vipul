@@ -39,17 +39,20 @@ def extract_semantic_memory(messages: list, existing_semantic: List[str]) -> Lis
     """
     Extracts key facts from the latest conversation exchange.
     Runs after every turn.
+
+    Guarantee: NEVER returns fewer items than existing_semantic
+    (unless existing_semantic was already at 10 and oldest item is trimmed).
     """
     if len(messages) < 2:
         return existing_semantic
-        
+
     # Take the last 2 messages
     last_msg = messages[-1]
     second_to_last_msg = messages[-2]
-    
+
     last_ai_message = last_msg.content if hasattr(last_msg, 'content') else str(last_msg)
     last_human_message = second_to_last_msg.content if hasattr(second_to_last_msg, 'content') else str(second_to_last_msg)
-    
+
     prompt = f"""You are a memory extraction assistant.
    
 Given this conversation exchange:
@@ -69,65 +72,102 @@ Rules:
 
 Example output: user interested in transformer architectures, focusing on 2024 papers"""
 
-    response = llm.invoke(prompt)
-    content = response.content.strip()
-    
-    if content.lower() == "none" or not content:
+    try:
+        response = llm.invoke(prompt)
+        content = response.content.strip()
+    except Exception as e:
+        print(f"Semantic memory extraction failed: {e}")
         return existing_semantic
-        
-    # Parse comma-separated phrases
-    new_facts = [phrase.strip() for phrase in content.split(",") if phrase.strip()]
-    
+
+    # Guard: LLM returned "none" or empty → return unchanged, never shrink
+    if not content or content.lower() == "none":
+        print(f"Semantic memory: {len(existing_semantic)} → {len(existing_semantic)} (no new facts)")
+        return existing_semantic
+
+    # Parse comma-separated phrases, filter out empty strings and "none" tokens
+    new_facts = [
+        phrase.strip()
+        for phrase in content.split(",")
+        if phrase.strip() and phrase.strip().lower() != "none"
+    ]
+
+    # Guard: if parsing yielded nothing, return unchanged
+    if not new_facts:
+        print(f"Semantic memory: {len(existing_semantic)} → {len(existing_semantic)} (parse yielded nothing)")
+        return existing_semantic
+
+    # Append new facts to existing — NEVER replace
     updated_semantic = existing_semantic + new_facts
-    # Keep only the last 10 facts total
-    return updated_semantic[-10:]
+
+    # Trim to last 10 ONLY when the list grows beyond 10
+    if len(updated_semantic) > 10:
+        updated_semantic = updated_semantic[-10:]
+
+    print(f"Semantic memory: {len(existing_semantic)} → {len(updated_semantic)}")
+    return updated_semantic
 
 
 def enrich_query_with_memory(query: str, semantic_memory: List[str], messages: list) -> str:
     """
     Enriches the query based on conversation memory and semantic facts before retrieval.
+    Also uses the last AI response to resolve specific named entities (method names,
+    paper titles) when the user asks a follow-up like 'go deeper on the first method'.
     """
     if not semantic_memory and len(messages) < 2:
         return query
-        
-    # Find the second to last human message
+
+    # Collect last AI response — this is key for resolving "the first method you mentioned"
+    ai_messages = [
+        m for m in messages
+        if isinstance(m, AIMessage) or getattr(m, 'type', '') == 'ai'
+    ]
+    last_ai_response = ai_messages[-1].content if ai_messages else "none"
+    # Truncate to avoid blowing the context window
+    if len(last_ai_response) > 800:
+        last_ai_response = last_ai_response[:800] + "..."
+
+    # The second-to-last human message (previous turn's question)
     human_messages = [
-        m for m in messages 
+        m for m in messages
         if isinstance(m, HumanMessage) or getattr(m, 'type', '') == 'human'
     ]
-    
-    # Assuming the LAST human message in 'messages' is the current query itself,
-    # the one before that is the last user message from the previous turn.
     if len(human_messages) >= 2:
-        second_to_last_human_message = human_messages[-2].content
+        previous_human_message = human_messages[-2].content
     else:
-        second_to_last_human_message = "none"
-        
+        previous_human_message = "none"
+
     semantic_context = ", ".join(semantic_memory) if semantic_memory else "none"
 
     prompt = f"""You are a query enrichment assistant for a research paper search system.
-   
+
 Original query: {query}
 
 Context from conversation memory:
 - Recent topics discussed: [{semantic_context}]
-- Last user message before this: {second_to_last_human_message}
+- Previous user message: {previous_human_message}
+- Last AI response (extract specific names/methods/papers from this): {last_ai_response}
 
 Task: Rewrite the query to be more specific and searchable.
 
 Rules:
-- If the query contains pronouns like 'it', 'this', 'that', 'they' — resolve them using memory
+- If the query contains pronouns like 'it', 'this', 'that', 'they' — resolve them using the last AI response and memory
+- If the query says 'the first method you mentioned' or 'the method you described' — find the EXACT method name from the last AI response and use it
+- If the query says 'that paper' or 'the paper you mentioned' — find the EXACT paper title from the last AI response and use it
 - If the query is already specific and clear — return it unchanged
-- If the query is a follow-up like 'tell me more' or 'go deeper' — expand it using memory context
-- Return ONLY the rewritten query, nothing else
-- Do NOT add explanation or preamble
+- Return ONLY the rewritten query, no explanation, no preamble
 
-Example:
+Examples:
 Original: 'who invented it?'
-Memory: ['user asked about RLHF', 'discussing OpenAI papers']
-Output: 'who invented RLHF reinforcement learning from human feedback'"""
+Memory: ['user asked about RLHF']
+Last AI response: '...RLHF was introduced by OpenAI...'
+Output: 'who invented RLHF reinforcement learning from human feedback'
+
+Original: 'go deeper on the first method you mentioned'
+Memory: ['improving reasoning in language models']
+Last AI response: 'Recent approaches include self-consistency, least-to-most prompting...'
+Output: 'self-consistency technique for improving chain of thought reasoning in language models'"""
 
     response = llm.invoke(prompt)
     enriched_query = response.content.strip()
-    
+
     return enriched_query
